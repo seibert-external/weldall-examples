@@ -56,6 +56,7 @@ const invalidKey = () => refuse(401, "Der Schlüssel ist unbekannt oder abgelauf
 const unavailable = () => refuse(503, "Der Dienst ist gerade nicht verfügbar.", "service_unavailable", null);
 const upstreamDown = () => refuse(502, "Das Modell ist gerade nicht erreichbar.", "upstream_error", null);
 const badRequest = (message: string) => refuse(400, message, "invalid_request_error", null);
+const remoteMedia = () => refuse(400, "Bilder und andere Medien nur als data:-URI, nie als Adresse.", "invalid_request_error", "invalid_image_url");
 const modelNotFound = () => refuse(404, `Hier gibt es nur das Modell "${MODEL}".`, "invalid_request_error", "model_not_found");
 
 function limited(limit: Limit, config: LlmConfig) {
@@ -93,6 +94,25 @@ function usage(text: string) {
   const prompt = last("prompt_tokens");
   const completion = last("completion_tokens");
   return prompt === undefined ? {} : { prompt_tokens: Number(prompt), completion_tokens: completion === undefined ? undefined : Number(completion) };
+}
+
+/**
+ * True when every media part (image_url, video_url, audio_url, any *_url) carries a data: URI.
+ * The upstream would fetch any other URL itself, from inside our network.
+ */
+function inlineMediaOnly(messages: unknown) {
+  if (!Array.isArray(messages)) return true;
+  return messages.every((message) => {
+    const content = (message as { content?: unknown } | null)?.content;
+    if (!Array.isArray(content)) return true;
+    return content.every((part) =>
+      Object.entries((part ?? {}) as Record<string, unknown>).every(([field, value]) => {
+        if (!field.endsWith("_url")) return true;
+        const url = typeof value === "string" ? value : (value as { url?: unknown } | null)?.url;
+        return typeof url === "string" && url.startsWith("data:");
+      }),
+    );
+  });
 }
 
 type Prepared = { body: Uint8Array<ArrayBuffer>; type: string };
@@ -280,6 +300,7 @@ export function createApp(
       }
       if (!body || typeof body !== "object" || Array.isArray(body)) return badRequest("Die Anfrage muss ein JSON-Objekt sein.");
       if (body.model !== MODEL) return modelNotFound();
+      if (!inlineMediaOnly(body.messages)) return remoteMedia();
       const given = body.max_completion_tokens ?? body.max_tokens;
       // Allowlist: n, best_of, min_tokens, ignore_eos and other extensions would bypass the token cap.
       const forwarded: Record<string, unknown> = {};

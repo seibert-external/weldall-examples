@@ -288,6 +288,33 @@ test("chat: only the OpenAI chat fields reach the upstream", async () => {
   assert.deepEqual(lastSeen().tools, tools);
 });
 
+test("chat: media only as data: URI; any other URL is refused with 400 and never forwarded", async () => {
+  const { chat, mintKey } = await setup();
+  const key = await mintKey();
+  const ask = (part: unknown) => chat(key, { model: "weldall-demo", messages: [{ role: "user", content: [{ type: "text", text: "Was ist das?" }, part] }] });
+  const refused = [
+    { type: "image_url", image_url: { url: "http://169.254.169.254/latest/meta-data/" } },
+    { type: "image_url", image_url: { url: "https://example.com/a.png" } },
+    { type: "image_url", image_url: { url: " data:image/png;base64,AAAA" } },
+    { type: "image_url", image_url: "file:///etc/passwd" },
+    { type: "image_url", image_url: {} },
+    { type: "video_url", video_url: { url: "https://example.com/a.mp4" } },
+    { type: "audio_url", audio_url: { url: "http://internal/a.wav" } },
+  ];
+  for (const part of refused) {
+    const response = await ask(part);
+    assert.equal(response.status, 400, JSON.stringify(part));
+    const error = JSON.parse(await read(response)).error;
+    assert.equal(error.type, "invalid_request_error");
+    assert.equal(error.code, "invalid_image_url");
+  }
+  assert.equal(seen.length, 0);
+  const allowed = await ask({ type: "image_url", image_url: { url: "data:image/jpeg;base64,/9j/4AAQ", detail: "auto" } });
+  assert.equal(allowed.status, 200);
+  await read(allowed);
+  assert.equal(lastSeen().messages[0].content[1].image_url.url, "data:image/jpeg;base64,/9j/4AAQ");
+});
+
 test("chat: request 1001 of an account and 3001 overall are refused, others still pass", async () => {
   const { chat, mintKey, redis } = await setup();
   const one = await mintKey("user-1");
