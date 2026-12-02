@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { writeEnv } from "../scripts/generate-env.mjs";
+import { generateTrialSecrets } from "../trial/generate-env.mjs";
 import { DEMO_GROUPS, DEMO_SCOPES, demoServices, encryptProviderToken } from "../bootstrap/seed.mjs";
 
 async function withEnv(run, options = {}) {
@@ -225,4 +226,33 @@ test("the model relay is a resource with its own scope, held only by model-demo"
     DEMO_GROUPS.filter((x) => x.scopes.includes("llm-proxy:key")).map((x) => x.id),
     ["model-demo"],
   );
+});
+
+test("trial secrets: every generated secret except Dex, fresh signing keys", () => {
+  const secrets = generateTrialSecrets();
+  assert.equal(Object.keys(secrets).length, 31);
+  assert.equal("DEX_CLIENT_SECRET" in secrets, false);
+  const keys = Object.entries(secrets).filter(([name]) => name.endsWith("_PRIVATE_JWK"));
+  assert.equal(new Set(keys.map(([, value]) => JSON.parse(value).d)).size, 8);
+  assert.notDeepEqual(generateTrialSecrets(), secrets);
+});
+
+test("trial compose: server matches the pinned source and every variable is documented", async () => {
+  const demo = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
+  const trial = await readFile(new URL("../trial/compose.yaml", import.meta.url), "utf8");
+  const readme = await readFile(new URL("../trial/README.md", import.meta.url), "utf8");
+  // The bootstrap image carries the schema of the server source pinned in compose.yaml.
+  const pinned = /Pinned to Weldall (\d+\.\d+\.\d+)/.exec(demo)[1];
+  assert.match(trial, new RegExp(`seibertgroup/weldall:${pinned.replaceAll(".", "\\.")}$`, "m"));
+  assert.equal(/^\s+build:/m.test(trial), false);
+  assert.equal(/dex|caddy/i.test(trial.replace(/^\s*#.*$/gm, "")), false);
+  const variables = new Set([...trial.matchAll(/\$\{([A-Z0-9_]+)/g)].map((x) => x[1]));
+  for (const name of variables) {
+    // Signing variables are documented once as <S>_SIGNING_*.
+    const signing = /^([A-Z]+)_(SIGNING_(?:KID|PUBLIC_JWK|PRIVATE_JWK))$/.exec(name);
+    const documented = signing
+      ? readme.includes(`\`<S>_${signing[2]}\``) && readme.includes(signing[1])
+      : readme.includes(`\`${name}\``);
+    assert.ok(documented, `${name} is missing from trial/README.md`);
+  }
 });

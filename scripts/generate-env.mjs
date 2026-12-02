@@ -2,16 +2,8 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-export function generateEnv(template, { local = false } = {}) {
-  const origins = local ? {
-    WELDALL_ISSUER: "https://weldall.seibert.localdev",
-    CONTRACTS_ORIGIN: "https://contracts.seibert.localdev",
-    CRM_ORIGIN: "https://crm.seibert.localdev",
-    TICKETS_ORIGIN: "https://tickets.seibert.localdev",
-    WIKI_ORIGIN: "https://wiki.seibert.localdev",
-    MAIL_ORIGIN: "https://mail.seibert.localdev",
-    PRAXIS_ORIGIN: "https://praxis.seibert.localdev",
-  } : {};
+/** Fresh random secrets and ES256 signing keys for one deployment, by variable name. */
+export function generateSecrets() {
   const values = {};
   for (const name of [
     "POSTGRES_PASSWORD",
@@ -35,6 +27,20 @@ export function generateEnv(template, { local = false } = {}) {
       pair.publicKey.export({ format: "jwk" }),
     );
   }
+  return values;
+}
+
+export function generateEnv(template, { local = false } = {}) {
+  const origins = local ? {
+    WELDALL_ISSUER: "https://weldall.seibert.localdev",
+    CONTRACTS_ORIGIN: "https://contracts.seibert.localdev",
+    CRM_ORIGIN: "https://crm.seibert.localdev",
+    TICKETS_ORIGIN: "https://tickets.seibert.localdev",
+    WIKI_ORIGIN: "https://wiki.seibert.localdev",
+    MAIL_ORIGIN: "https://mail.seibert.localdev",
+    PRAXIS_ORIGIN: "https://praxis.seibert.localdev",
+  } : {};
+  const values = generateSecrets();
   const content = template.replace(/^([A-Z_]+)=(.*)$/gm, (line, name, value) => {
     if (origins[name]) return `${name}=${origins[name]}`;
     return !value && values[name] ? `${name}='${values[name]}'` : line;

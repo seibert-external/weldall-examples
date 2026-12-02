@@ -376,7 +376,7 @@ def test_invalid_origin_rejected():
 
 
 def test_model_group_only_for_listed_members():
-    def groups_for(model_members, email):
+    def groups_for(model_members, email, model_domains=""):
         client = TestClient(
             create_app(
                 {
@@ -385,6 +385,7 @@ def test_model_group_only_for_listed_members():
                     "signing_key": {"kid": "test", **generate_es256_key_pair()},
                     "provider_token": TOKEN,
                     "model_members": model_members,
+                    "model_domains": model_domains,
                 },
                 MemoryRedis(),
             ),
@@ -401,3 +402,8 @@ def test_model_group_only_for_listed_members():
     assert group["cn"] == "Model access for the mobile app"
     assert groups_for("member@example.com", "visitor@example.com")[0] == ["demo-readers"]
     assert groups_for("", "member@example.com")[0] == ["demo-readers"]
+    # Trial instances: every person of the company domain, nobody from a lookalike domain.
+    trial = " Example.com "
+    assert groups_for("", "Anyone@example.com", trial)[0] == ["demo-readers", "model-demo"]
+    assert groups_for("", "anyone@sub.example.com", trial)[0] == ["demo-readers"]
+    assert groups_for("", "anyone@example.com.evil.test", trial)[0] == ["demo-readers"]

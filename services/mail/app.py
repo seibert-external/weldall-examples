@@ -92,6 +92,7 @@ def create_app(config, redis, now=utc_now):
             config["provider_token"],
             parse_members(config.get("praxis_members", "")),
             parse_members(config.get("model_members", "")),
+            parse_members(config.get("model_domains", "")),
         )
     )
     protected = [Depends(weldall.require_auth({"scopes": ["mail:read"]}))]

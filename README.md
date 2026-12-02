@@ -142,6 +142,17 @@ npx github:seibert-external/weldall-app-devhost --target http://localhost:4101/d
 Before the demo is open to everyone, publish the privacy notice and retention policy:
 [German](docs/datenschutz.md), [English](docs/privacy.md).
 
+## Trial instances
+
+[`trial/compose.yaml`](trial/compose.yaml) runs one 14-day trial per company from published images:
+the demo company, the company's own login and model access for everyone of its email domain. Setup,
+domains and the full variable list: [trial/README.md](trial/README.md).
+
+The images come from [`.github/workflows/images.yml`](.github/workflows/images.yml): pull requests
+build them, a push to `main` publishes `seibertgroup/weldall-examples-node`, `-mail` and `-bootstrap`
+for linux/amd64 and linux/arm64 under `sha-<commit>` and `main`. `compose.yaml` keeps building from
+source, so local changes and the live demo never wait for a publish.
+
 ## Limitations
 
 - Use a dedicated database. The example records and the reader policy are not suitable for an
