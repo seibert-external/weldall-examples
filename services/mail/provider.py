@@ -1,12 +1,15 @@
-"""PUBLIC DEMO ONLY: every verified identity gets the demo-readers group.
+"""DEMO DIRECTORY: every verified identity gets the demo-readers group.
+
+Weldall performs identity verification and decides who may sign in: in the public
+demo anyone, in a trial instance only the company's email domains (the login
+provider's allowed domains). This directory never restricts login itself.
 
 The listed members (PRAXIS_DEMO_MEMBERS) also get praxis-demo, which reads the
 fictional dental practice used in customer demos. The members in
 MODEL_DEMO_MEMBERS, and everyone whose email domain is in MODEL_DEMO_DOMAINS
 (trial instances: the company domain), also get model-demo, which allows the
-mobile app's model key. Weldall performs identity verification. This Token-protected directory is
-not an identity provider and must never be connected to a real company
-instance.
+mobile app's model key. This Token-protected directory is not an identity
+provider and must never be the group source for real company data.
 """
 
 import hashlib
