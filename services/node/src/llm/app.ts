@@ -62,16 +62,15 @@ function readReport(env: NodeJS.ProcessEnv) {
   return { token, chat };
 }
 
-const field = (max: number) => z.string().max(max);
-/** What the app sends (docs/server-setup.md of weldall-mobile, "Meldungen"). Lengths in UTF-16 units, so twice the app's characters. */
+/** The report the mobile app sends. Lengths in UTF-16 units, so twice the app's characters. */
 const reportSchema = z.object({
-  reason: field(100).min(1),
-  text: field(4000),
-  question: field(20_000),
-  answer: field(20_000),
-  model: field(200),
-  app: field(200),
-  server: field(300),
+  reason: z.enum(["Antwort unangemessen", "Fehler", "Sonstiges"]),
+  text: z.string().max(4000),
+  question: z.string().max(20_000),
+  answer: z.string().max(20_000),
+  model: z.string().max(200),
+  app: z.string().max(200),
+  server: z.string().max(300),
 });
 type Report = z.infer<typeof reportSchema>;
 
@@ -80,17 +79,18 @@ const cut = (text: string, length: number) => {
   return chars.length > length ? `${chars.slice(0, length - 1).join("")}…` : chars.join("");
 };
 
+/** What the person sent, on one line or indented, so it cannot pass for a line of the relay's own. */
+const sent = (text: string, length: number) => cut(text, length).replace(/\s*\n\s*/g, "\n  ");
+
 /** Plain text, no markup: nothing in it is read as formatting or a command. */
 function reportMessage(report: Report, account: string) {
   const lines = [
     `Weldall-Demo: Problem gemeldet (${report.reason})`,
     `Konto: ${account}`,
-    ...(report.text.trim() ? [`Worte: ${cut(report.text, 1000)}`] : []),
-    `Modell ${report.model}, ${report.app}, ${report.server}`,
-    "",
-    `Frage: ${cut(report.question, 800) || "(keine)"}`,
-    "",
-    `Antwort: ${cut(report.answer, 2000)}`,
+    `Modell, App, Server: ${sent(`${report.model}, ${report.app}, ${report.server}`, 600)}`,
+    ...(report.text.trim() ? [`Worte:\n  ${sent(report.text, 1000)}`] : []),
+    `Frage:\n  ${sent(report.question, 800) || "(keine)"}`,
+    `Antwort:\n  ${sent(report.answer, 2000)}`,
   ];
   return cut(lines.join("\n"), MESSAGE_LENGTH);
 }

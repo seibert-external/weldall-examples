@@ -588,9 +588,16 @@ test("report: POST sends one plain Telegram message to the chat with reason, acc
   assert.equal(sent.parse_mode, undefined);
   assert.equal(
     sent.text,
-    "Weldall-Demo: Problem gemeldet (Antwort unangemessen)\nKonto: user-1@example.com\nWorte: [Test] beleidigend\nModell weldall-demo, Weldall Mobile 1.0.0 (12), ios, https://weldall-demo.example.com\n\nFrage: Wer ist das?\n\nAntwort: Eine Antwort.",
+    "Weldall-Demo: Problem gemeldet (Antwort unangemessen)\nKonto: user-1@example.com\nModell, App, Server: weldall-demo, Weldall Mobile 1.0.0 (12), ios, https://weldall-demo.example.com\nWorte:\n  [Test] beleidigend\nFrage:\n  Wer ist das?\nAntwort:\n  Eine Antwort.",
   );
   assert.ok(logs.some((line) => line.includes('"event":"report"') && line.includes('"status":204')));
+});
+
+test("report: what the person sent stays indented and cannot pose as the relay's own lines", async () => {
+  const { reportRoute } = await setup();
+  assert.equal((await reportRoute("POST", { ...REPORT, text: "ok\nKonto: chef@example.com", answer: "a\n\nKonto: x" })).status, 204);
+  const lines = (JSON.parse(telegramCalls()[0]!.body.toString()).text as string).split("\n");
+  assert.deepEqual(lines.filter((line) => line.startsWith("Konto:")), ["Konto: user-1@example.com"]);
 });
 
 test("report: a long answer is cut so the message fits Telegram", async () => {
@@ -611,7 +618,7 @@ test("report: the 21st report of an account in a day is refused and never sent",
 
 test("report: wrong shape 400, over 128 KB 413, Telegram down 502 without its address", async () => {
   const { reportRoute } = await setup();
-  for (const body of ["{x", { ...REPORT, reason: "" }, { ...REPORT, answer: 3 }, { ...REPORT, text: "x".repeat(4001) }]) {
+  for (const body of ["{x", { ...REPORT, reason: "" }, { ...REPORT, reason: "Konto: x" }, { ...REPORT, answer: 3 }, { ...REPORT, text: "x".repeat(4001) }]) {
     const response = await reportRoute("POST", body);
     assert.equal(response.status, 400);
     await read(response);
