@@ -181,7 +181,7 @@ services:
       retries: 12
 
   # Model relay for the mobile app: personal keys, limits, the upstream key stays here.
-  # Upstream URL and key are runtime variables; without them the relay refuses to start.
+  # Upstream key and signing key are runtime-only variables; without them the relay refuses to start.
   llm:
     build: *node-build
     command: [llm]
@@ -190,7 +190,7 @@ services:
     environment:
       WELDALL_ISSUER: ${WELDALL_ISSUER:?Required}
       LLM_ORIGIN: ${LLM_ORIGIN:?Required}
-      LLM_SIGNING_PRIVATE_JWK: ${LLM_SIGNING_PRIVATE_JWK:?Required}
+      LLM_SIGNING_PRIVATE_JWK: ${LLM_SIGNING_PRIVATE_JWK:-}
       LLM_SIGNING_PUBLIC_JWK: ${LLM_SIGNING_PUBLIC_JWK:?Required}
       LLM_SIGNING_KID: ${LLM_SIGNING_KID:?Required}
       LLM_UPSTREAM_URL: ${LLM_UPSTREAM_URL:-}
