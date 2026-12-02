@@ -2,9 +2,11 @@
 
 `weldall.yml` holds the demo's client policy (`cli.policy`): where the mobile app fetches its model key and which model it offers. Resources, scopes and groups come from the seed in `bootstrap/seed.mjs`, not from here. Nothing in this folder is applied by a deploy; the operator applies it.
 
-## Before the first plan
+## Logo
 
-The seed never sets a logo, so `logoUrl` is `""`. `cli.policy` replaces the whole policy and `logoUrl` is required, and an empty value deletes a set logo. Read the current logo in Admin -> CLI and put it into `weldall.yml`. The plan output must then show no logo change.
+The seed never sets a logo, so `logoUrl` is `""`. `cli.policy` replaces the whole policy, `logoUrl` is required, and an empty value deletes a set logo. `darkLogoUrl` stays untouched when left out.
+
+`plan` only prints `update cli.default` with no field diff, so it cannot show a logo change. Before `up`, copy the exact logo address from Admin -> CLI into `weldall.yml`. After `up`, confirm in Admin -> CLI that the logo is unchanged.
 
 ## Apply
 
@@ -12,7 +14,7 @@ Run with the pinned CLI inside `iac/`:
 
 ```sh
 npx @weldall/cli@0.24.1 validate   # local, no server
-npx @weldall/cli@0.24.1 plan       # read the diff, check the logo
+npx @weldall/cli@0.24.1 plan       # shows only "update cli.default"
 npx @weldall/cli@0.24.1 up
 ```
 

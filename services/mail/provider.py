@@ -2,9 +2,10 @@
 
 The listed members (PRAXIS_DEMO_MEMBERS) also get praxis-demo, which reads the
 fictional dental practice used in customer demos. The members in
-MODEL_DEMO_MEMBERS also get model-demo, which allows the mobile app's model key. Weldall performs identity
-verification. This Token-protected directory is not an identity provider and
-must never be connected to a real company instance.
+MODEL_DEMO_MEMBERS also get model-demo, which allows the mobile app's model
+key. Weldall performs identity verification. This Token-protected directory is
+not an identity provider and must never be connected to a real company
+instance.
 """
 
 import hashlib
