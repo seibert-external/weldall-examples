@@ -14,8 +14,8 @@
 .rd-window.danger { background: linear-gradient(180deg, color-mix(in srgb, var(--danger) 10%, transparent), transparent 60%); }
 .rd-window.warning { background: linear-gradient(180deg, color-mix(in srgb, var(--warning) 9%, transparent), transparent 60%); }
 .rd { overflow: hidden; }
-.rd-month { position: absolute; top: 6px; transform: translateX(-50%); font-size: 11px; color: var(--fg-3); text-transform: capitalize; white-space: nowrap; }
-.rd-month.today { transform: none; color: var(--accent); font-weight: 650; }
+.rd-month { position: absolute; top: 14px; transform: translateX(-50%); font-size: 11px; color: var(--fg-3); text-transform: capitalize; white-space: nowrap; }
+.rd-month.today { top: 0; transform: none; color: var(--accent); font-weight: 650; }
 .rd-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
 .rd-run { position: absolute; left: 0; top: 50%; height: 10px; margin-top: -5px; border-radius: 2px 5px 5px 2px; background: var(--hatch); box-shadow: inset 0 0 0 1px var(--accent-3); transform-origin: left; animation: grow .8s cubic-bezier(.2, .7, .2, 1) both; }
 .rd-run.danger { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--danger) 35%, transparent) 0 2px, transparent 2px 6px); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 40%, transparent); }
