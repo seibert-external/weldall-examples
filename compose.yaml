@@ -209,7 +209,7 @@ services:
   # Second sign-in provider with fixed password accounts (app review, monitoring).
   # Client id, client secret and password hashes are runtime variables; Dex does not start without them.
   dex:
-    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+    build: ./dex
     command: [dex, serve, /etc/dex/config.yaml]
     restart: unless-stopped
     environment:
@@ -218,8 +218,6 @@ services:
       DEX_HASH_REVIEW: ${DEX_HASH_REVIEW:-}
       DEX_HASH_MONITOR: ${DEX_HASH_MONITOR:-}
       DEX_HASH_TEAM: ${DEX_HASH_TEAM:-}
-    volumes:
-      - ./dex/config.yaml:/etc/dex/config.yaml:ro
     expose: ["5556"]
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:5556/healthz"]

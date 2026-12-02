@@ -185,8 +185,9 @@ test("bootstrap credential format matches upstream AES-GCM envelope; group never
 });
 
 test("Dex pins its image by digest, reads secrets from env and keeps hashes out of git", async () => {
-  const compose = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
-  assert.match(compose, /image: ghcr\.io\/dexidp\/dex:v2\.46\.1@sha256:[0-9a-f]{64}$/m);
+  const dockerfile = await readFile(new URL("../dex/Dockerfile", import.meta.url), "utf8");
+  assert.match(dockerfile, /^FROM ghcr\.io\/dexidp\/dex:v2\.46\.1@sha256:[0-9a-f]{64}$/m);
+  assert.match(dockerfile, /^COPY config\.yaml \/etc\/dex\/config\.yaml$/m);
   for (const name of ["config.yaml", "config.local.yaml"]) {
     const config = await readFile(new URL(`../dex/${name}`, import.meta.url), "utf8");
     for (const key of ["DEX_HASH_REVIEW", "DEX_HASH_MONITOR", "DEX_HASH_TEAM"])
