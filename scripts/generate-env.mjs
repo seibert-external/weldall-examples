@@ -18,6 +18,7 @@ export function generateEnv(template, { local = false } = {}) {
     "REDIS_PASSWORD",
     "BETTER_AUTH_SECRET",
     "DEMO_GROUP_PROVIDER_TOKEN",
+    "DEX_CLIENT_SECRET",
   ])
     values[name] = randomBytes(32).toString("hex");
   values.WELDALL_CREDENTIAL_ENCRYPTION_KEY = randomBytes(32).toString("base64");
