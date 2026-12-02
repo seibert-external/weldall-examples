@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { writeEnv } from "../scripts/generate-env.mjs";
-import { DEMO_SCOPES, encryptProviderToken } from "../bootstrap/seed.mjs";
+import { DEMO_GROUPS, DEMO_SCOPES, demoServices, encryptProviderToken } from "../bootstrap/seed.mjs";
 
 async function withEnv(run, options = {}) {
   const dir = await mkdtemp(join(tmpdir(), "weldall-demo-test-"));
@@ -197,4 +197,34 @@ test("Dex pins its image by digest, reads secrets from env and keeps hashes out 
   const env = await readFile(new URL("../.env.example", import.meta.url), "utf8");
   assert.equal(/^DEX_HASH_\w+=./m.test(env), false);
   assert.equal(/^DEX_CLIENT_SECRET=./m.test(env), false);
+});
+
+test("the model relay is a resource with its own scope, held only by model-demo", () => {
+  const origins = {
+    WELDALL_ISSUER: "https://weldall.example.com",
+    CONTRACTS_ORIGIN: "https://contracts.example.com",
+    CRM_ORIGIN: "https://crm.example.com",
+    TICKETS_ORIGIN: "https://tickets.example.com",
+    WIKI_ORIGIN: "https://wiki.example.com",
+    MAIL_ORIGIN: "https://mail.example.com",
+    PRAXIS_ORIGIN: "https://praxis.example.com",
+    LLM_ORIGIN: "https://llm.example.com",
+  };
+  const services = demoServices(origins);
+  const llm = services.find((x) => x.key === "llm");
+  assert.equal(llm.resourceIdentifier, "https://llm.example.com/launcher/v1/weldall");
+  assert.equal(llm.origin, "https://llm.example.com");
+  assert.equal(llm.scope, "llm-proxy:key");
+  assert.equal(llm.skillDiscovery, false);
+  assert.equal(`weldall-cli-at-${llm.key}`, "weldall-cli-at-llm");
+  const mail = services.find((x) => x.key === "mail");
+  assert.equal(mail.resourceIdentifier, "https://mail.example.com/api");
+  assert.equal(mail.scope, "mail:read");
+  assert.equal(mail.skillDiscovery, true);
+  assert.equal(DEMO_SCOPES.includes("llm-proxy:key"), false, "demo-readers never fetch a model key");
+  assert.deepEqual(DEMO_GROUPS.find((x) => x.id === "model-demo").scopes, ["llm-proxy:key"]);
+  assert.deepEqual(
+    DEMO_GROUPS.filter((x) => x.scopes.includes("llm-proxy:key")).map((x) => x.id),
+    ["model-demo"],
+  );
 });

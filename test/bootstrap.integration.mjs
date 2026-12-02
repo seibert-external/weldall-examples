@@ -12,6 +12,7 @@ const env = {
   WIKI_ORIGIN: "https://wiki.weldall.example.com",
   MAIL_ORIGIN: "https://mail.weldall.example.com",
   PRAXIS_ORIGIN: "https://praxis.weldall.example.com",
+  LLM_ORIGIN: "https://llm.weldall.example.com",
   DEMO_GROUP_PROVIDER_TOKEN: randomBytes(32).toString("hex"),
   WELDALL_CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
 };
@@ -76,13 +77,13 @@ try {
   assert.deepEqual(second.map(x => x.version), first.map(x => x.version));
   assert.equal((await db.groupScopeAssignment.findFirstOrThrow(readers)).version, firstAssignment.version);
   assert.equal(await db.discoveredSkillCatalog.count(), 6);
-  assert.equal(second.length, 6);
-  assert.equal(await db.scope.count(), 8);
+  assert.equal(second.length, 7);
+  assert.equal(await db.scope.count(), 9);
   assert.equal(await db.groupProvider.count(), 1);
   assert.equal((await db.groupProvider.findFirstOrThrow()).baseUrl, env.MAIL_ORIGIN, "the mail service hosts the directory");
-  assert.equal(await db.groupScopeAssignment.count(), 2);
-  assert.equal(await db.resourceRequestPrefix.count(), 6);
-  assert.equal(await db.resourceScope.count(), 6);
+  assert.equal(await db.groupScopeAssignment.count(), 3);
+  assert.equal(await db.resourceRequestPrefix.count(), 7);
+  assert.equal(await db.resourceScope.count(), 7);
   const grantsOf = async (groupId) => (await db.groupScopeGrant.findMany({
     where: { assignment: { groupId } },
     include: { scope: true },
@@ -90,6 +91,13 @@ try {
   assert.deepEqual(await grantsOf("demo-readers"), [...DEMO_SCOPES].sort());
   assert.equal(DEMO_SCOPES.includes("praxis:read"), false, "the public group never reads the practice");
   assert.deepEqual(await grantsOf("praxis-demo"), ["praxis:read"]);
+  assert.deepEqual(await grantsOf("model-demo"), ["llm-proxy:key"]);
+  assert.equal((await grantsOf("demo-readers")).includes("llm-proxy:key"), false);
+  const llm = await db.downstreamResource.findUniqueOrThrow({ where: { key: "llm" } });
+  assert.equal(llm.resourceIdentifier, `${env.LLM_ORIGIN}/launcher/v1/weldall`);
+  assert.equal(llm.downstreamClientId, "weldall-cli-at-llm");
+  assert.equal(llm.skillDiscoveryEnabled, false);
+  assert.equal(await db.resourceRequestPrefix.count({ where: { resourceId: llm.id, urlPrefix: llm.resourceIdentifier } }), 1);
   assert.equal(
     await db.emailScopeGrant.count({ where: { assignmentId: owner.id } }),
     2,

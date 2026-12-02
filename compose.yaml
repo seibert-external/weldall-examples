@@ -243,6 +243,8 @@ services:
       DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
       # Comma-separated emails that also get the praxis-demo group; empty: nobody.
       PRAXIS_DEMO_MEMBERS: ${PRAXIS_DEMO_MEMBERS:-}
+      # Comma-separated emails that also get the model-demo group; empty: nobody.
+      MODEL_DEMO_MEMBERS: ${MODEL_DEMO_MEMBERS:-}
       REDIS_URL: *redis-url
     expose: ["8000"]
     healthcheck:
@@ -282,6 +284,7 @@ services:
       WIKI_ORIGIN: ${WIKI_ORIGIN:?Required}
       MAIL_ORIGIN: ${MAIL_ORIGIN:?Required}
       PRAXIS_ORIGIN: ${PRAXIS_ORIGIN:?Required}
+      LLM_ORIGIN: ${LLM_ORIGIN:?Required}
       DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
       WELDALL_CREDENTIAL_ENCRYPTION_KEY: ${WELDALL_CREDENTIAL_ENCRYPTION_KEY:?Required}
 
