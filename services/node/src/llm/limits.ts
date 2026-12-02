@@ -1,8 +1,7 @@
 export interface RedisLike {
   get(key: string): Promise<string | null>;
-  set(key: string, value: string, options: { EX: number }): Promise<unknown>;
+  set(key: string, value: string, options: { EX: number; NX?: true }): Promise<unknown>;
   incr(key: string): Promise<number>;
-  expire(key: string, seconds: number): Promise<unknown>;
   ping(): Promise<unknown>;
 }
 
@@ -13,10 +12,15 @@ const MINUTE_TTL = 120;
 
 export type Limit = "minute" | "account" | "demo" | "concurrent";
 
+/**
+ * Creates the counter with its expiry in one command (SET NX EX), then counts.
+ * INCR keeps the expiry, so no counter can exist without one. Keys are scoped to
+ * a minute or a day and expire well after that window, so a key never expires
+ * between the two commands while it is still in use.
+ */
 async function count(redis: RedisLike, key: string, ttl: number) {
-  const value = await redis.incr(key);
-  await redis.expire(key, ttl);
-  return value;
+  await redis.set(key, "0", { NX: true, EX: ttl });
+  return redis.incr(key);
 }
 
 /**

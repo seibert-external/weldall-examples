@@ -12,6 +12,11 @@ const SCOPE = "llm-proxy:key";
 const MAX_BODY = 12 * 1024 * 1024;
 const MAX_TOKENS = 8192;
 const KEY_TTL = 24 * 3600;
+/** The OpenAI chat fields an AI SDK openai-compatible client sends; everything else is dropped. */
+const CHAT_FIELDS = [
+  "messages", "tools", "tool_choice", "parallel_tool_calls", "stream", "stream_options", "temperature",
+  "top_p", "stop", "response_format", "presence_penalty", "frequency_penalty", "seed", "user",
+] as const;
 
 export type LlmConfig = ReturnType<typeof readConfig> & {
   upstreamUrl: string;
@@ -235,9 +240,12 @@ export function createApp(
   }
 
   app.post("/launcher/v1/weldall/key", weldall.protect({ scopes: [SCOPE] }), async (c) => {
+    const auth = c.get("weldallAuth");
+    // A model key belongs to a person; machine clients never get one.
+    if (auth.identityType !== "user") return refuse(403, "Nur angemeldete Personen bekommen einen Modellschlüssel.", "invalid_request_error", "user_required");
     const key = `wd_${randomBytes(32).toString("base64url")}`;
     try {
-      await redis.set(`llm:key:${sha256(key)}`, c.get("weldallAuth").subject, { EX: KEY_TTL });
+      await redis.set(`llm:key:${sha256(key)}`, auth.subject, { EX: KEY_TTL });
     } catch {
       return unavailable();
     }
@@ -251,9 +259,14 @@ export function createApp(
     } catch {
       return unavailable();
     }
-    const ids = [MODEL];
-    // Without the upstream list the app simply hides the microphone.
-    if ((await upstreamModels().catch((): unknown[] => [])).includes(WHISPER)) ids.push(WHISPER);
+    // A failure is an error, not a list without whisper: the app caches a successful answer.
+    let upstream: unknown[];
+    try {
+      upstream = await upstreamModels();
+    } catch {
+      return upstreamDown();
+    }
+    const ids = upstream.includes(WHISPER) ? [MODEL, WHISPER] : [MODEL];
     return c.json({ object: "list", data: ids.map((id) => ({ id, object: "model", owned_by: "weldall-demo" })) });
   });
 
@@ -268,12 +281,12 @@ export function createApp(
       if (!body || typeof body !== "object" || Array.isArray(body)) return badRequest("Die Anfrage muss ein JSON-Objekt sein.");
       if (body.model !== MODEL) return modelNotFound();
       const given = body.max_completion_tokens ?? body.max_tokens;
-      // One answer per request; n and max_completion_tokens would bypass the token cap.
-      delete body.max_completion_tokens;
-      delete body.n;
-      body.model = config.upstreamModel;
-      body.max_tokens = typeof given === "number" && given > 0 ? Math.min(given, MAX_TOKENS) : MAX_TOKENS;
-      return { body: new TextEncoder().encode(JSON.stringify(body)), type: "application/json" };
+      // Allowlist: n, best_of, min_tokens, ignore_eos and other extensions would bypass the token cap.
+      const forwarded: Record<string, unknown> = {};
+      for (const field of CHAT_FIELDS) if (field in body) forwarded[field] = body[field];
+      forwarded.model = config.upstreamModel;
+      forwarded.max_tokens = typeof given === "number" && given > 0 ? Math.min(given, MAX_TOKENS) : MAX_TOKENS;
+      return { body: new TextEncoder().encode(JSON.stringify(forwarded)), type: "application/json" };
     }),
   );
 

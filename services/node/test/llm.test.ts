@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
-import { createDpopProof, generateEs256KeyPair, inMemory, issueAccessToken } from "@weldall/sdk";
+import { createDpopProof, generateEs256KeyPair, inMemory, issueAccessToken, signEs256 } from "@weldall/sdk";
 import { createApp, readLlmConfig } from "../src/llm/app.js";
 
 const ISSUER = "https://weldall.example.com";
@@ -75,22 +75,19 @@ function fakeRedis() {
       guard();
       return values.get(key) ?? null;
     },
-    async set(key: string, value: string, options: { EX: number }) {
+    async set(key: string, value: string, options: { EX: number; NX?: true }) {
       guard();
+      if (options.NX && values.has(key)) return null;
       values.set(key, value);
       ttl.set(key, options.EX);
       return "OK";
     },
+    // Like Redis: INCR keeps an existing expiry and creates a missing key without one.
     async incr(key: string) {
       guard();
       const next = Number(values.get(key) ?? 0) + 1;
       values.set(key, String(next));
       return next;
-    },
-    async expire(key: string, seconds: number) {
-      guard();
-      ttl.set(key, seconds);
-      return 1;
     },
     async ping() {
       guard();
@@ -177,6 +174,51 @@ test("key route: 401 without token; with token a wd_ key whose hash maps to the 
   assert.equal([...redis.values.keys()].some((k) => k.includes(api_key)), false);
 });
 
+test("key route: a machine client with the scope gets 403, never a key", async () => {
+  const { app, redis } = await setup();
+  const weldall = await generateEs256KeyPair();
+  const device = await generateEs256KeyPair();
+  const realFetch = globalThis.fetch;
+  // The relay discovers the issuer's keys to verify machine tokens.
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url === `${ISSUER}/.well-known/oauth-authorization-server`)
+      return Response.json({ issuer: ISSUER, jwks_uri: `${ISSUER}/.well-known/jwks.json` });
+    if (url === `${ISSUER}/.well-known/jwks.json`) return Response.json({ keys: [{ ...weldall.publicJwk, kid: "weldall-1" }] });
+    return realFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const iat = Math.floor(Date.now() / 1000);
+    const accessToken = await signEs256(
+      {
+        iss: ISSUER,
+        sub: "machine:robot",
+        aud: `${ORIGIN}/launcher/v1/weldall`,
+        client_id: "robot",
+        azp: "robot",
+        identity_type: "machine",
+        token_type: "machine",
+        scope: "llm-proxy:key",
+        cnf: { jkt: device.jkt },
+        jti: "m-1",
+        iat,
+        exp: iat + 300,
+      },
+      { kid: "weldall-1", privateJwk: weldall.privateJwk, typ: "weldall-machine+jwt" },
+    );
+    const path = "/launcher/v1/weldall/key";
+    const dpop = await createDpopProof({ ...device, method: "POST", url: `${ORIGIN}${path}`, accessToken });
+    const response = await app.fetch(
+      new Request(`http://internal${path}`, { method: "POST", headers: { authorization: `DPoP ${accessToken}`, dpop, "content-type": "application/json" }, body: "{}" }),
+    );
+    assert.equal(response.status, 403);
+    assert.equal(JSON.parse(await read(response)).error.code, "user_required");
+    assert.equal([...redis.values.keys()].some((k) => k.startsWith("llm:key:")), false);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("chat: unknown or expired key 401 invalid_api_key, other model 404", async () => {
   const { chat, mintKey, redis } = await setup();
   const unknown = await chat("wd_unknown");
@@ -209,6 +251,33 @@ test("chat: model replaced, max_tokens clamped to 8192, upstream key used", asyn
   assert.equal(lastSeen().max_tokens, 8192);
   assert.equal(lastSeen().max_completion_tokens, undefined);
   assert.equal(lastSeen().n, undefined);
+});
+
+test("chat: only the OpenAI chat fields reach the upstream", async () => {
+  const { chat, mintKey } = await setup();
+  const key = await mintKey();
+  const tools = [{ type: "function", function: { name: "f", parameters: { type: "object" } } }];
+  await read(
+    await chat(key, {
+      model: "weldall-demo",
+      messages: [{ role: "user", content: "Hi" }],
+      tools,
+      tool_choice: "auto",
+      stream: true,
+      stream_options: { include_usage: true },
+      temperature: 0.2,
+      priority: -100,
+      best_of: 20,
+      min_tokens: 9000,
+      ignore_eos: true,
+      chat_template: "{{ evil }}",
+      chat_template_kwargs: { thinking: true },
+      prompt_logprobs: 20,
+      some_future_field: 1,
+    }),
+  );
+  assert.deepEqual(Object.keys(lastSeen()).sort(), ["max_tokens", "messages", "model", "stream", "stream_options", "temperature", "tool_choice", "tools"]);
+  assert.deepEqual(lastSeen().tools, tools);
 });
 
 test("chat: request 1001 of an account and 3001 overall are refused, others still pass", async () => {
@@ -376,6 +445,12 @@ test("models: weldall-demo plus whisper when the upstream lists it; bearer requi
   const response = await app.fetch(new Request("http://internal/v1/models", { headers: { authorization: `Bearer ${key}` } }));
   const ids = (JSON.parse(await read(response)) as { data: { id: string }[] }).data.map((m) => m.id);
   assert.deepEqual(ids, ["weldall-demo", "whisper-large-v3-turbo"]);
+  // An upstream failure is an error, so the app does not cache a list without whisper.
+  const down = await setup({ upstreamUrl: "http://127.0.0.1:1/v1" });
+  const downKey = await down.mintKey();
+  const failed = await down.app.fetch(new Request("http://internal/v1/models", { headers: { authorization: `Bearer ${downKey}` } }));
+  assert.equal(failed.status, 502);
+  assert.equal(JSON.parse(await read(failed)).error.type, "upstream_error");
 });
 
 test("transcriptions: forwarded unchanged with the upstream key and counted", async () => {
