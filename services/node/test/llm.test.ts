@@ -153,6 +153,14 @@ async function read(response: Response) {
 }
 const lastSeen = () => JSON.parse(seen.at(-1)!.body.toString());
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+/** A multipart transcription body and its content type. */
+async function recording() {
+  const form = new FormData();
+  form.set("model", "whisper-large-v3-turbo");
+  form.set("file", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" }), "a.wav");
+  const encoded = new Response(form);
+  return { raw: Buffer.from(await encoded.arrayBuffer()), type: encoded.headers.get("content-type")! };
+}
 
 test("POST /oauth/token is registered and answers an OAuth error without an assertion", async () => {
   const { app } = await setup();
@@ -457,12 +465,7 @@ test("transcriptions: forwarded unchanged with the upstream key and counted", as
   const { post, mintKey, redis } = await setup();
   const key = await mintKey();
   handler = (_req, res) => json(res, 200, { text: "Hallo Weldall" });
-  const form = new FormData();
-  form.set("model", "whisper-large-v3-turbo");
-  form.set("file", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" }), "a.wav");
-  const encoded = new Response(form);
-  const type = encoded.headers.get("content-type")!;
-  const raw = Buffer.from(await encoded.arrayBuffer());
+  const { raw, type } = await recording();
   const response = await post("/v1/audio/transcriptions", key, raw, type);
   assert.equal(response.status, 200);
   assert.deepEqual(JSON.parse(await read(response)), { text: "Hallo Weldall" });
@@ -480,12 +483,7 @@ test("transcriptions: slow upstream headers use the idle timeout; chat keeps the
   const key = await mintKey();
   const slow: Handler = (_req, res) => void setTimeout(() => json(res, 200, { text: "spät", ...completion }), 600);
   handler = slow;
-  const form = new FormData();
-  form.set("model", "whisper-large-v3-turbo");
-  form.set("file", new Blob([new Uint8Array([1])], { type: "audio/wav" }), "a.wav");
-  const encoded = new Response(form);
-  const type = encoded.headers.get("content-type")!;
-  const raw = Buffer.from(await encoded.arrayBuffer());
+  const { raw, type } = await recording();
   const transcription = await post("/v1/audio/transcriptions", key, raw, type);
   assert.equal(transcription.status, 200);
   assert.equal(JSON.parse(await read(transcription)).text, "spät");

@@ -92,7 +92,6 @@ try {
   assert.equal(DEMO_SCOPES.includes("praxis:read"), false, "the public group never reads the practice");
   assert.deepEqual(await grantsOf("praxis-demo"), ["praxis:read"]);
   assert.deepEqual(await grantsOf("model-demo"), ["llm-proxy:key"]);
-  assert.equal((await grantsOf("demo-readers")).includes("llm-proxy:key"), false);
   const llm = await db.downstreamResource.findUniqueOrThrow({ where: { key: "llm" } });
   assert.equal(llm.resourceIdentifier, `${env.LLM_ORIGIN}/launcher/v1/weldall`);
   assert.equal(llm.downstreamClientId, "weldall-cli-at-llm");

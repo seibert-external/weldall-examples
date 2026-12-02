@@ -12,12 +12,7 @@ const MINUTE_TTL = 120;
 
 export type Limit = "minute" | "account" | "demo" | "concurrent";
 
-/**
- * Creates the counter with its expiry in one command (SET NX EX), then counts.
- * INCR keeps the expiry, so no counter can exist without one. Keys are scoped to
- * a minute or a day and expire well after that window, so a key never expires
- * between the two commands while it is still in use.
- */
+/** SET NX EX first, so no counter exists without an expiry; INCR keeps it. */
 async function count(redis: RedisLike, key: string, ttl: number) {
   await redis.set(key, "0", { NX: true, EX: ttl });
   return redis.incr(key);
@@ -43,13 +38,13 @@ export async function countRequest(
 }
 
 /** In-process count of open upstream requests per account; there is one relay container. */
-export function concurrency(max = CONCURRENT) {
+export function concurrency() {
   const active = new Map<string, number>();
   return {
     /** A release function, or null when the account is at its maximum. */
     acquire(subject: string): (() => void) | null {
       const open = active.get(subject) ?? 0;
-      if (open >= max) return null;
+      if (open >= CONCURRENT) return null;
       active.set(subject, open + 1);
       let released = false;
       return () => {

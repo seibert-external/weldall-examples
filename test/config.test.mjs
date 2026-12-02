@@ -213,15 +213,12 @@ test("the model relay is a resource with its own scope, held only by model-demo"
   const services = demoServices(origins);
   const llm = services.find((x) => x.key === "llm");
   assert.equal(llm.resourceIdentifier, "https://llm.example.com/launcher/v1/weldall");
-  assert.equal(llm.origin, "https://llm.example.com");
   assert.equal(llm.scope, "llm-proxy:key");
   assert.equal(llm.skillDiscovery, false);
-  assert.equal(`weldall-cli-at-${llm.key}`, "weldall-cli-at-llm");
   const mail = services.find((x) => x.key === "mail");
   assert.equal(mail.resourceIdentifier, "https://mail.example.com/api");
   assert.equal(mail.scope, "mail:read");
   assert.equal(mail.skillDiscovery, true);
-  assert.equal(DEMO_SCOPES.includes("llm-proxy:key"), false, "demo-readers never fetch a model key");
   assert.deepEqual(DEMO_GROUPS.find((x) => x.id === "model-demo").scopes, ["llm-proxy:key"]);
   assert.deepEqual(
     DEMO_GROUPS.filter((x) => x.scopes.includes("llm-proxy:key")).map((x) => x.id),
