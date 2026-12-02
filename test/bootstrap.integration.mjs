@@ -158,6 +158,23 @@ try {
     await db.emailScopeGrant.count({ where: { assignmentId: owner.id } }),
     2,
   );
+  // Trials: the default client policy is written once and never over an existing one.
+  await db.downstreamResource.update({ where: { key: "crm" }, data: { createdBy: "weldall-demo-bootstrap" } });
+  // Weldall creates the row on its first start; the seed never creates it.
+  await assert.rejects(seedDemo(db, { ...env, SEED_CLIENT_POLICY: "true" }));
+  assert.equal(await db.cliSettings.count(), 0);
+  await db.cliSettings.create({ data: { id: "default", logoUrl: "", createdBy: "upstream", updatedBy: "upstream" } });
+  await seedDemo(db, env);
+  assert.equal((await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } })).policy, null);
+  await seedDemo(db, { ...env, SEED_CLIENT_POLICY: "true" });
+  const seeded = await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } });
+  assert.equal(seeded.policy.models.provider, "weldall");
+  assert.equal(seeded.policy.modelKey.url, `${env.LLM_ORIGIN}/launcher/v1/weldall/key`);
+  assert.equal(seeded.version, 2);
+  const adminPolicy = { version: 1, shell: false };
+  await db.cliSettings.update({ where: { id: "default" }, data: { policy: adminPolicy } });
+  await seedDemo(db, { ...env, SEED_CLIENT_POLICY: "true" });
+  assert.deepEqual((await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } })).policy, adminPolicy);
   console.log(
     "PASS bootstrap: catalog scheduling, configuration locks, idempotency, versioned grants, immutable audience, prefix isolation, admin untouched.",
   );

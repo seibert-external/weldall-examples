@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { writeEnv } from "../scripts/generate-env.mjs";
 import { generateTrialSecrets } from "../trial/generate-env.mjs";
-import { DEMO_GROUPS, DEMO_SCOPES, demoServices, encryptProviderToken } from "../bootstrap/seed.mjs";
+import { DEMO_GROUPS, DEMO_SCOPES, demoServices, encryptProviderToken, trialClientPolicy } from "../bootstrap/seed.mjs";
 
 async function withEnv(run, options = {}) {
   const dir = await mkdtemp(join(tmpdir(), "weldall-demo-test-"));
@@ -255,4 +255,26 @@ test("trial compose: server matches the pinned source and every variable is docu
       : readme.includes(`\`${name}\``);
     assert.ok(documented, `${name} is missing from trial/README.md`);
   }
+});
+
+test("trial client policy: provider weldall, relay key route and host, relay model", async () => {
+  const env = Object.fromEntries(
+    ["WELDALL_ISSUER", "CONTRACTS_ORIGIN", "CRM_ORIGIN", "TICKETS_ORIGIN", "WIKI_ORIGIN", "MAIL_ORIGIN", "PRAXIS_ORIGIN"]
+      .map((name) => [name, `https://acme-${name.toLowerCase()}.trial.example`]),
+  );
+  env.LLM_ORIGIN = "https://acme-llm.trial.example";
+  assert.deepEqual(trialClientPolicy(env), {
+    version: 1,
+    modelKey: { url: "https://acme-llm.trial.example/launcher/v1/weldall/key", hosts: ["acme-llm.trial.example"] },
+    models: { provider: "weldall", allowed: [{ name: "weldall-demo", context_limit: 128000, supports_vision: true }] },
+  });
+  // The relay serves the key route and, at its origin, the chat route the desktop app derives.
+  const relay = await readFile(new URL("../services/node/src/llm/app.ts", import.meta.url), "utf8");
+  assert.ok(relay.includes('export const MODEL = "weldall-demo";'));
+  assert.ok(relay.includes('app.post("/launcher/v1/weldall/key"'));
+  assert.ok(relay.includes('app.post("/v1/chat/completions"'));
+  const trial = await readFile(new URL("../trial/compose.yaml", import.meta.url), "utf8");
+  assert.match(trial, /^ {6}SEED_CLIENT_POLICY: "true"$/m);
+  const demo = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
+  assert.equal(demo.includes("SEED_CLIENT_POLICY"), false, "the live demo's policy comes from IaC");
 });

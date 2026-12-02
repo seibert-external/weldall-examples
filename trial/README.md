@@ -12,6 +12,9 @@ PostgreSQL, Redis and the bootstrap job. It differs from the demo in `../compose
   demo company with `weldall:login` (group `demo-readers`) and model access `llm-proxy:key`
   (group `model-demo`). The login provider lets in nobody else.
 - The relay forwards to SeibertGPT's OpenAI-compatible API with one SeibertGPT key per instance.
+- `bootstrap` writes the default client policy once (only while none is set): model provider
+  `weldall` with the model `weldall-demo`, key route `https://<p>-llm.<d>/launcher/v1/weldall/key`
+  on host `<p>-llm.<d>`. The desktop app sends chats to `https://<p>-llm.<d>/v1/chat/completions`.
 
 Installation from `WELDALL_INSTALL_*` needs a Weldall release that reads them; raise the pinned
 `seibertgroup/weldall` tag (and the source pin in `../compose.yaml`) to it. Weldall 0.12.0 starts

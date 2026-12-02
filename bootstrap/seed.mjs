@@ -94,6 +94,22 @@ export function demoServices(env) {
   });
 }
 
+// Trials only (SEED_CLIENT_POLICY=true): the desktop app's provider `weldall` takes its key
+// route and models from the default client policy and sends chats to the route's origin
+// plus /v1/chat/completions. The live demo sets its policy through IaC instead.
+// The model name is the relay's MODEL in services/node/src/llm/app.ts.
+export function trialClientPolicy(env) {
+  const relay = demoServices(env).find((service) => service.key === "llm");
+  return {
+    version: 1,
+    modelKey: { url: `${relay.resourceIdentifier}/key`, hosts: [new URL(relay.origin).hostname] },
+    models: {
+      provider: "weldall",
+      allowed: [{ name: "weldall-demo", context_limit: 128000, supports_vision: true }],
+    },
+  };
+}
+
 export async function seedDemo(db, env) {
   const services = demoServices(env);
   if (
@@ -245,6 +261,15 @@ export async function seedDemo(db, env) {
       for (const key of group.scopes)
         ids.push((await tx.scope.findUniqueOrThrow({ where: { key } })).id);
       await assignGroup(tx, providerId, group.id, ids);
+    }
+    if (env.SEED_CLIENT_POLICY === "true") {
+      // Weldall creates the row on its first start. A policy set since (admin UI, IaC) stays.
+      const settings = await tx.cliSettings.findUniqueOrThrow({ where: { id: "default" } });
+      if (settings.policy === null)
+        await tx.cliSettings.update({
+          where: { id: "default" },
+          data: { policy: trialClientPolicy(env), version: { increment: 1 }, updatedBy: actor },
+        });
     }
   });
 }

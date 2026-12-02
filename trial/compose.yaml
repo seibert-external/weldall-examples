@@ -268,6 +268,9 @@ services:
       LLM_ORIGIN: *llm-origin
       DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
       WELDALL_CREDENTIAL_ENCRYPTION_KEY: ${WELDALL_CREDENTIAL_ENCRYPTION_KEY:?Required}
+      # Default client policy for the desktop app: provider weldall, model weldall-demo,
+      # key route on llm. Written once; a policy the admin sets later stays.
+      SEED_CLIENT_POLICY: "true"
 
 volumes:
   postgres-data:
