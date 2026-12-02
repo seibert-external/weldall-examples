@@ -18,9 +18,9 @@ staticClients:
   - idEnv: DEX_CLIENT_ID
     secretEnv: DEX_CLIENT_SECRET
     name: Weldall demo
-    # redirectURIs are not expanded from env. PLACEHOLDER: the rollout replaces the zero uuid with the callback the Weldall admin UI shows for the Dex provider.
+    # redirectURIs are not expanded from env: the callback of the "Demo-Konto" provider in Weldall's admin UI.
     redirectURIs:
-      - https://weldall-demo.public.seibert.diy/api/auth/callback/00000000-0000-0000-0000-000000000000
+      - https://weldall-demo.public.seibert.diy/api/auth/callback/d0fa3b2d-be73-4328-be99-6d752072f1db
 
 staticPasswords:
   - email: review@weldall-demo-login.public.seibert.diy
