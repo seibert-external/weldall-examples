@@ -44,9 +44,9 @@ ticket names its contract, a mail points to its ticket, contract and deal.
 | `dex` | Second sign-in provider with three fixed password accounts | For app review and monitoring, where CSG sign-in has no passwords. See "Password accounts (Dex)". |
 | `postgres` | Database | Stores users, grants, resources, skill catalogs and audit records. |
 | `redis` | Replay store | DPoP proofs are single-use. The APIs stop answering when Redis is unreachable. |
-| `bootstrap` | One-shot job that exits 0 | Registers resources, scopes and the `demo-readers` and `praxis-demo` groups in one transaction. The same changes are available in the admin UI. |
+| `bootstrap` | One-shot job that exits 0 | Registers resources, scopes and the `demo-readers`, `praxis-demo` and `model-demo` groups in one transaction. The same changes are available in the admin UI. |
 
-The five Node services share one image (`services/node`); the container argument picks the service.
+The six Node services share one image (`services/node`); the container argument picks the service.
 
 The data exists in German and English with the same records, IDs, figures and dates. Every MCP tool
 takes `language` (`de` by default, `en`); the model passes the language the user writes in, and the
