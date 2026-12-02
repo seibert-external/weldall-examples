@@ -22,7 +22,7 @@ healthy but leaves `/setup` open.
 
 ## Deploy
 
-1. `node trial/generate-env.mjs` prints the 31 per-instance secrets as JSON (`--env` for env lines).
+1. `node trial/generate-env.mjs` prints the 31 per-instance secrets as env lines.
    Write them only into the instance's runtime environment. Generate once per instance; the keys
    and passwords must stay unchanged for the instance's lifetime.
 2. Set the variables below. Coolify: build pack *Docker Compose*, compose location
@@ -85,7 +85,7 @@ src="$(grep -oE 'https://github.com/seibert-external/weldall.git#[0-9a-f]{40}' c
 docker build -f services/node/Dockerfile -t seibertgroup/weldall-examples-node:local .
 docker build -f services/mail/Dockerfile -t seibertgroup/weldall-examples-mail:local .
 docker build -f bootstrap/Dockerfile --build-context weldall-source="$src" -t seibertgroup/weldall-examples-bootstrap:local .
-(umask 077; node trial/generate-env.mjs --env > .env.trial)
+(umask 077; node trial/generate-env.mjs > .env.trial)
 cat >> .env.trial <<'EOF'
 DEMO_IMAGE_TAG=local
 TRIAL_PREFIX=acme
