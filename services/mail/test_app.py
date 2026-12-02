@@ -206,7 +206,7 @@ def test_provider_is_separate_token_authenticated_and_grants_only_readers(fixtur
     )
     assert client.get("/api/messages", headers=auth).status_code == 401
     groups = client.get("/api/management/groups/", headers=auth).json()
-    assert [g["ou"] for g in groups] == ["demo-readers", "praxis-demo"]
+    assert [g["ou"] for g in groups] == ["demo-readers", "praxis-demo", "model-demo"]
     for email in [
         "visitor@example.com",
         "a" * 64 + "@" + ".".join(["b" * 60, "c" * 60, "d" * 55, "com"]),
@@ -373,3 +373,31 @@ def test_invalid_origin_rejected():
     for value in ["http://example.com", f"{ORIGIN}/", f"{ORIGIN}/path", f"{ORIGIN}?x=1"]:
         with pytest.raises(ValueError):
             public_origin(value)
+
+
+def test_model_group_only_for_listed_members():
+    def groups_for(model_members, email):
+        client = TestClient(
+            create_app(
+                {
+                    "issuer": "https://weldall.example.com",
+                    "origin": ORIGIN,
+                    "signing_key": {"kid": "test", **generate_es256_key_pair()},
+                    "provider_token": TOKEN,
+                    "model_members": model_members,
+                },
+                MemoryRedis(),
+            ),
+            base_url="http://internal:8000",
+        )
+        auth = {"authorization": f"Token {TOKEN}"}
+        user = client.get("/api/management/users/", params={"mail": email}, headers=auth).json()[0]
+        return client.get(f"/api/management/users/{user['username']}/", headers=auth).json()[
+            "groups"
+        ], client.get("/api/management/groups/model-demo/", headers=auth).json()
+
+    listed, group = groups_for(" Member@Example.com , second@example.com", "member@example.com")
+    assert listed == ["demo-readers", "model-demo"]
+    assert group["cn"] == "Model access for the mobile app"
+    assert groups_for("member@example.com", "visitor@example.com")[0] == ["demo-readers"]
+    assert groups_for("", "member@example.com")[0] == ["demo-readers"]

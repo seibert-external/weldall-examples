@@ -3,6 +3,7 @@ import { serve } from "@hono/node-server";
 import { createClient } from "redis";
 import { createApp as contracts } from "./contracts/app.js";
 import { createApp as crm } from "./crm/app.js";
+import { createApp as llm, readLlmConfig } from "./llm/app.js";
 import { createApp as praxis } from "./praxis/app.js";
 import { readConfig, required } from "./shared/config.js";
 import { replayStore } from "./shared/replay.js";
@@ -15,6 +16,7 @@ const SERVICES = {
   tickets: { create: tickets, port: 3003 },
   wiki: { create: wiki, port: 3004 },
   praxis: { create: praxis, port: 3005 },
+  llm: { port: 3006 },
 } as const;
 
 const name = process.argv[2] as keyof typeof SERVICES;
@@ -29,11 +31,11 @@ const redis = createClient({
 });
 redis.on("error", () => console.error("Replay storage connection error"));
 await redis.connect();
-const app = service.create(
-  readConfig(name.toUpperCase()),
-  replayStore(redis, name),
-  () => redis.ping(),
-);
+// The model relay keeps keys and counters in Redis, so it gets the client itself.
+const app =
+  "create" in service
+    ? service.create(readConfig(name.toUpperCase()), replayStore(redis, name), () => redis.ping())
+    : llm(readLlmConfig(), replayStore(redis, name), redis);
 const server = serve({ fetch: app.fetch, hostname: "0.0.0.0", port: service.port });
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () =>

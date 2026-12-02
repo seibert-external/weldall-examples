@@ -1,0 +1,9 @@
+version: 1
+server:
+  issuer: https://weldall-demo.public.seibert.diy
+  installationId: null
+workspace:
+  id: 60d0f319-3f31-4fe8-a742-d8f5229f71ef
+  name: weldall-demo
+  observedRevision: 0
+objects: {}

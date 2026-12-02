@@ -46,15 +46,7 @@ export function createService(options: {
     }
   });
   const read = weldall.protect({ scopes: [options.scope] });
-  // Bind DPoP to the configured public origin, not untrusted forwarded headers.
-  // Coolify is the only ingress; internal health checks use the same handler.
-  const fetch = (request: Request) => {
-    const incoming = new URL(request.url);
-    const canonical = new URL(config.origin);
-    canonical.pathname = incoming.pathname;
-    canonical.search = incoming.search;
-    return app.fetch(new Request(canonical, request));
-  };
+  const fetch = canonicalFetch(config.origin, app);
   /** Write attempts get a friendly, authenticated refusal. */
   const readOnly = (path: string) =>
     app.on(["POST", "PUT", "PATCH", "DELETE"], path, read, (c) => {
@@ -66,6 +58,18 @@ export function createService(options: {
     });
   return { app, weldall, read, readOnly, fetch };
 }
+
+/**
+ * Binds DPoP to the configured public origin, not untrusted forwarded headers.
+ * Coolify is the only ingress; internal health checks use the same handler.
+ */
+export const canonicalFetch = (origin: string, app: { fetch(request: Request): Response | Promise<Response> }) => (request: Request) => {
+  const incoming = new URL(request.url);
+  const canonical = new URL(origin);
+  canonical.pathname = incoming.pathname;
+  canonical.search = incoming.search;
+  return app.fetch(new Request(canonical, request));
+};
 
 export const notFound = { error: "not_found", message: "Kein Datensatz mit dieser ID." };
 

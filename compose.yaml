@@ -1,7 +1,7 @@
 # Docker Compose 2.17+ / BuildKit: additional_contexts is used by bootstrap.
-# Pinned to Weldall 0.9.1 (tag @weldall/weldall@0.9.1).
-# The server applies schema migrations through 0022_client_policy on start.
-x-weldall-source: &weldall-source https://github.com/seibert-external/weldall.git#1b855b26a7f0a39ecc66abcb640efd7680417da3
+# Pinned to Weldall 0.11.0 (tag @weldall/weldall@0.11.0).
+# The server applies schema migrations through 0023_client_policy_audit on start.
+x-weldall-source: &weldall-source https://github.com/seibert-external/weldall.git#851519edf4e0f06595d7f8562b4fade0d386c0b0
 x-database-url: &database-url postgresql://weldall:${POSTGRES_PASSWORD:?Run npm run generate-env}@postgres:5432/weldall
 x-redis-url: &redis-url redis://:${REDIS_PASSWORD:?Run npm run generate-env}@redis:6379/0
 
@@ -180,6 +180,51 @@ services:
       timeout: 5s
       retries: 12
 
+  # Model relay for the mobile app: personal keys, limits, the upstream key stays here.
+  # Upstream key and signing key are runtime-only variables; without them the relay refuses to start.
+  llm:
+    build: *node-build
+    command: [llm]
+    restart: unless-stopped
+    depends_on: *needs-redis
+    environment:
+      WELDALL_ISSUER: ${WELDALL_ISSUER:?Required}
+      LLM_ORIGIN: ${LLM_ORIGIN:?Required}
+      LLM_SIGNING_PRIVATE_JWK: ${LLM_SIGNING_PRIVATE_JWK:-}
+      LLM_SIGNING_PUBLIC_JWK: ${LLM_SIGNING_PUBLIC_JWK:?Required}
+      LLM_SIGNING_KID: ${LLM_SIGNING_KID:?Required}
+      LLM_UPSTREAM_URL: ${LLM_UPSTREAM_URL:-}
+      LLM_UPSTREAM_KEY: ${LLM_UPSTREAM_KEY:-}
+      LLM_UPSTREAM_MODEL: ${LLM_UPSTREAM_MODEL:-deepseek-v4-flash}
+      LLM_LIMIT_ACCOUNT: ${LLM_LIMIT_ACCOUNT:-1000}
+      LLM_LIMIT_DEMO: ${LLM_LIMIT_DEMO:-3000}
+      REDIS_URL: *redis-url
+    expose: ["3006"]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3006/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # Second sign-in provider with fixed password accounts (app review, monitoring).
+  # Client id, client secret and password hashes are runtime variables; Dex does not start without them.
+  dex:
+    build: ./dex
+    command: [dex, serve, /etc/dex/config.yaml]
+    restart: unless-stopped
+    environment:
+      DEX_CLIENT_ID: ${DEX_CLIENT_ID:-weldall-demo}
+      DEX_CLIENT_SECRET: ${DEX_CLIENT_SECRET:-}
+      DEX_HASH_REVIEW: ${DEX_HASH_REVIEW:-}
+      DEX_HASH_MONITOR: ${DEX_HASH_MONITOR:-}
+      DEX_HASH_TEAM: ${DEX_HASH_TEAM:-}
+    expose: ["5556"]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:5556/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
   # Python resource server; also the Token-authenticated group provider.
   mail:
     build:
@@ -196,6 +241,8 @@ services:
       DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
       # Comma-separated emails that also get the praxis-demo group; empty: nobody.
       PRAXIS_DEMO_MEMBERS: ${PRAXIS_DEMO_MEMBERS:-}
+      # Comma-separated emails that also get the model-demo group; empty: nobody.
+      MODEL_DEMO_MEMBERS: ${MODEL_DEMO_MEMBERS:-}
       REDIS_URL: *redis-url
     expose: ["8000"]
     healthcheck:
@@ -235,6 +282,7 @@ services:
       WIKI_ORIGIN: ${WIKI_ORIGIN:?Required}
       MAIL_ORIGIN: ${MAIL_ORIGIN:?Required}
       PRAXIS_ORIGIN: ${PRAXIS_ORIGIN:?Required}
+      LLM_ORIGIN: ${LLM_ORIGIN:?Required}
       DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
       WELDALL_CREDENTIAL_ENCRYPTION_KEY: ${WELDALL_CREDENTIAL_ENCRYPTION_KEY:?Required}
 

@@ -1,9 +1,11 @@
 """PUBLIC DEMO ONLY: every verified identity gets the demo-readers group.
 
 The listed members (PRAXIS_DEMO_MEMBERS) also get praxis-demo, which reads the
-fictional dental practice used in customer demos. Weldall performs identity
-verification. This Token-protected directory is not an identity provider and
-must never be connected to a real company instance.
+fictional dental practice used in customer demos. The members in
+MODEL_DEMO_MEMBERS also get model-demo, which allows the mobile app's model
+key. Weldall performs identity verification. This Token-protected directory is
+not an identity provider and must never be connected to a real company
+instance.
 """
 
 import hashlib
@@ -23,13 +25,23 @@ PRAXIS_GROUP = {
     "cn": "Dental practice demo",
     "description": "Read the fictional dental practice used in customer demos",
 }
+MODEL_GROUP = {
+    "ou": "model-demo",
+    "cn": "Model access for the mobile app",
+    "description": "Fetch a model key for the mobile app",
+}
 
 
 def parse_members(value: str) -> frozenset[str]:
     return frozenset(m.strip().lower() for m in value.split(",") if m.strip())
 
 
-def provider_router(redis, token: str, praxis_members: frozenset[str] = frozenset()):
+def provider_router(
+    redis,
+    token: str,
+    praxis_members: frozenset[str] = frozenset(),
+    model_members: frozenset[str] = frozenset(),
+):
     if len(token) < 32:
         raise ValueError("DEMO_GROUP_PROVIDER_TOKEN must contain at least 32 characters")
     expected = hashlib.sha256(f"Token {token}".encode()).digest()
@@ -40,7 +52,7 @@ def provider_router(redis, token: str, praxis_members: frozenset[str] = frozense
 
     router = APIRouter(prefix="/api/management", dependencies=[Depends(authenticate)])
 
-    known = {g["ou"]: g for g in (GROUP, PRAXIS_GROUP)}
+    known = {g["ou"]: g for g in (GROUP, PRAXIS_GROUP, MODEL_GROUP)}
 
     @router.get("/groups/")
     def groups():
@@ -74,8 +86,11 @@ def provider_router(redis, token: str, praxis_members: frozenset[str] = frozense
         email = redis.get(f"mail:directory:{username}")
         if not email:
             raise HTTPException(status_code=404, detail="User lookup expired")
-        member = email in praxis_members
-        groups = [GROUP["ou"], *([PRAXIS_GROUP["ou"]] if member else [])]
+        groups = [GROUP["ou"]]
+        if email in praxis_members:
+            groups.append(PRAXIS_GROUP["ou"])
+        if email in model_members:
+            groups.append(MODEL_GROUP["ou"])
         return {"username": username, "email": email, "is_active": True, "groups": groups}
 
     return router

@@ -12,11 +12,23 @@ export const DEMO_SERVICES = [
   { key: "mail", name: "Postfach", env: "MAIL_ORIGIN", groupProvider: true },
   // Customer demos only: readable by the praxis-demo group, not by demo-readers.
   { key: "praxis", name: "Praxisverwaltung", env: "PRAXIS_ORIGIN" },
+  // The mobile app's model relay: only the key route, no skills. Readable by the
+  // model-demo group, never by demo-readers.
+  {
+    key: "llm",
+    name: "Modell",
+    env: "LLM_ORIGIN",
+    scope: "llm-proxy:key",
+    scopeDescription: "Fetch a personal model key for the mobile app",
+    path: "/launcher/v1/weldall",
+    skillDiscovery: false,
+  },
 ];
 // Groups from the demo directory and the scopes each one gets.
 export const DEMO_GROUPS = [
   { id: "demo-readers", scopes: DEMO_SCOPES },
   { id: "praxis-demo", scopes: ["praxis:read"] },
+  { id: "model-demo", scopes: ["llm-proxy:key"] },
 ];
 const actor = "weldall-demo-bootstrap";
 
@@ -65,12 +77,25 @@ function assertOwned(row, identity) {
     throw new Error(`Refusing to replace non-demo object: ${identity}`);
 }
 
+// Scope and path default to the read-only demo API; the relay overrides both.
+export function demoServices(env) {
+  return DEMO_SERVICES.map((service) => {
+    const serviceOrigin = origin(env[service.env]);
+    const path = service.path ?? "/api";
+    return {
+      ...service,
+      origin: serviceOrigin,
+      scope: service.scope ?? `${service.key}:read`,
+      scopeDescription: service.scopeDescription ?? `Read fictional ${service.key} demo data`,
+      path,
+      resourceIdentifier: `${serviceOrigin}${path}`,
+      skillDiscovery: service.skillDiscovery ?? true,
+    };
+  });
+}
+
 export async function seedDemo(db, env) {
-  const services = DEMO_SERVICES.map((service) => ({
-    ...service,
-    origin: origin(env[service.env]),
-    scope: `${service.key}:read`,
-  }));
+  const services = demoServices(env);
   if (
     new Set([origin(env.WELDALL_ISSUER), ...services.map((x) => x.origin)])
       .size !== services.length + 1
@@ -96,7 +121,7 @@ export async function seedDemo(db, env) {
         where: { key: service.scope },
         create: {
           key: service.scope,
-          description: `Read fictional ${service.key} demo data`,
+          description: service.scopeDescription,
           createdBy: actor,
           updatedBy: actor,
         },
@@ -107,15 +132,15 @@ export async function seedDemo(db, env) {
         include: { scopes: true, requestPrefixes: true },
       });
       assertOwned(current, service.key);
-      if (current && current.resourceIdentifier !== `${service.origin}/api`)
+      if (current && current.resourceIdentifier !== service.resourceIdentifier)
         throw new Error(`Resource identity changed for ${service.key}; explicitly replace the resource before changing its origin`);
       const desired = {
         name: service.name,
-        resourceIdentifier: `${service.origin}/api`,
+        resourceIdentifier: service.resourceIdentifier,
         authorizationServer: service.origin,
         downstreamClientId: `weldall-cli-at-${service.key}`,
         enabled: true,
-        skillDiscoveryEnabled: true,
+        skillDiscoveryEnabled: service.skillDiscovery,
       };
       const changed =
         current &&
@@ -125,7 +150,7 @@ export async function seedDemo(db, env) {
           current.scopes.length !== 1 ||
           current.scopes[0]?.scopeId !== scope.id ||
           current.requestPrefixes.length !== 1 ||
-          current.requestPrefixes[0]?.urlPrefix !== `${service.origin}/api`);
+          current.requestPrefixes[0]?.urlPrefix !== service.resourceIdentifier);
       const resource = await tx.downstreamResource.upsert({
         where: { key: service.key },
         create: {
@@ -151,37 +176,38 @@ export async function seedDemo(db, env) {
       await tx.resourceRequestPrefix.deleteMany({
         where: {
           resourceId: resource.id,
-          urlPrefix: { not: `${service.origin}/api` },
+          urlPrefix: { not: service.resourceIdentifier },
         },
       });
       const foreignPrefixes = await tx.resourceRequestPrefix.findMany({
         where: { resourceId: { not: resource.id } },
       });
-      // Our fixed /api prefix overlaps /, /api and every /api/... descendant.
-      // Compare path segments, not string startsWith('/api') (which matches /api2).
+      // Our prefix overlaps /, itself and every descendant of it.
+      // Compare path segments, not string startsWith (which matches /api2).
       const overlaps = foreignPrefixes.some(({ urlPrefix }) => {
         const url = new URL(urlPrefix);
         const path = url.pathname.replace(/\/+$/, "") || "/";
         return url.origin === service.origin &&
-          (path === "/" || path === "/api" || path.startsWith("/api/"));
+          (path === "/" || path === service.path || path.startsWith(`${service.path}/`));
       });
       if (overlaps)
         throw new Error("Request prefix overlaps another resource");
       await tx.resourceRequestPrefix.upsert({
-        where: { urlPrefix: `${service.origin}/api` },
+        where: { urlPrefix: service.resourceIdentifier },
         create: {
           resourceId: resource.id,
-          urlPrefix: `${service.origin}/api`,
+          urlPrefix: service.resourceIdentifier,
           createdBy: actor,
         },
         update: {},
       });
       // refreshDueCatalogs only sweeps existing rows, including on first deploy.
-      await tx.discoveredSkillCatalog.upsert({
-        where: { resourceId: resource.id },
-        create: { resourceId: resource.id, nextRefreshAt: new Date(0) },
-        update: { nextRefreshAt: new Date(0) },
-      });
+      if (service.skillDiscovery)
+        await tx.discoveredSkillCatalog.upsert({
+          where: { resourceId: resource.id },
+          create: { resourceId: resource.id, nextRefreshAt: new Date(0) },
+          update: { nextRefreshAt: new Date(0) },
+        });
     }
     assertOwned(
       await tx.groupProvider.findUnique({ where: { key: "demo-readers" } }),

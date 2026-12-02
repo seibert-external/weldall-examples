@@ -29,3 +29,7 @@ mail.seibert.localdev {
 praxis.seibert.localdev {
 	reverse_proxy praxis:3005
 }
+
+login.seibert.localdev {
+	reverse_proxy dex:5556
+}

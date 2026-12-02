@@ -1,0 +1,23 @@
+apiVersion: weldall.dev/v1
+workspace:
+  name: weldall-demo
+  issuer: https://weldall-demo.public.seibert.diy
+include:
+  - weldall/**/*.yml
+# Only the app's client policy. Resources, scopes and groups come from the seed.
+cli:
+  # Empty because the seed never sets a logo. Before plan, read the current one
+  # in Admin -> CLI and put it here (see README).
+  logoUrl: ""
+  policy:
+    version: 1
+    modelKey:
+      url: https://weldall-demo-llm.public.seibert.diy/launcher/v1/weldall/key
+      hosts:
+        - weldall-demo-llm.public.seibert.diy
+    models:
+      provider: weldall-demo
+      allowed:
+        - name: weldall-demo
+          context_limit: 128000
+          supports_vision: true

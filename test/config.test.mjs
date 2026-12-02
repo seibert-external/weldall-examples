@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { writeEnv } from "../scripts/generate-env.mjs";
-import { DEMO_SCOPES, encryptProviderToken } from "../bootstrap/seed.mjs";
+import { DEMO_GROUPS, DEMO_SCOPES, demoServices, encryptProviderToken } from "../bootstrap/seed.mjs";
 
 async function withEnv(run, options = {}) {
   const dir = await mkdtemp(join(tmpdir(), "weldall-demo-test-"));
@@ -30,7 +30,7 @@ test("secret generation uses unique keys, safe mode, and refuses overwrite", asy
     const privateKeys = [...content.matchAll(/_PRIVATE_JWK='(.+)'/g)].map((x) =>
       JSON.parse(x[1]),
     );
-    assert.equal(new Set(privateKeys.map((x) => x.d)).size, 7);
+    assert.equal(new Set(privateKeys.map((x) => x.d)).size, 8);
     assert.equal(
       privateKeys.every((x) => x.crv === "P-256"),
       true,
@@ -45,11 +45,11 @@ test("secret generation uses unique keys, safe mode, and refuses overwrite", asy
     assert.notEqual(env.WELDALL_CONNECTOR_KEK, env.WELDALL_CREDENTIAL_ENCRYPTION_KEY);
   }));
 
-test("Compose pins Weldall 0.9.1 and drops removed login variables", async () => {
+test("Compose pins Weldall 0.11.0 and drops removed login variables", async () => {
   const compose = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
   assert.match(
     compose,
-    /&weldall-source https:\/\/github\.com\/seibert-external\/weldall\.git#1b855b26a7f0a39ecc66abcb640efd7680417da3$/m,
+    /&weldall-source https:\/\/github\.com\/seibert-external\/weldall\.git#851519edf4e0f06595d7f8562b4fade0d386c0b0$/m,
   );
   for (const removed of [
     "GOOGLE_CLIENT_ID",
@@ -63,6 +63,9 @@ test("Compose pins Weldall 0.9.1 and drops removed login variables", async () =>
   assert.ok(compose.includes("WELDALL_SETUP_TOKEN: ${WELDALL_SETUP_TOKEN:?Required}"));
   assert.ok(compose.includes("WELDALL_CREDENTIAL_ENCRYPTION_KEY: ${WELDALL_CREDENTIAL_ENCRYPTION_KEY:?Required}"));
   assert.ok(compose.includes("WELDALL_CONNECTOR_KEK: ${WELDALL_CONNECTOR_KEK:?Required}"));
+  // The relay may be deployed before its upstream key is set; it refuses to start then.
+  assert.ok(compose.includes("LLM_UPSTREAM_KEY: ${LLM_UPSTREAM_KEY:-}"));
+  assert.ok(compose.includes("LLM_UPSTREAM_URL: ${LLM_UPSTREAM_URL:-}"));
 });
 
 test("Compose validates with generated non-live credentials and no host ports", async () =>
@@ -102,8 +105,9 @@ test("local generator selects mock hosts, isolated Compose, CA trust and loopbac
     assert.deepEqual(config.services.caddy.networks.default.aliases, [
       "weldall.seibert.localdev", "contracts.seibert.localdev", "crm.seibert.localdev",
       "tickets.seibert.localdev", "wiki.seibert.localdev", "mail.seibert.localdev",
-      "praxis.seibert.localdev",
+      "praxis.seibert.localdev", "login.seibert.localdev",
     ]);
+    assert.ok(config.services.dex.volumes.some(volume => volume.target === "/etc/dex/config.yaml" && volume.source.endsWith("dex/config.local.yaml") && volume.read_only));
     assert.ok(config.services.caddy.ports.every(port => port.host_ip === "127.0.0.1"));
     assert.equal(config.services.weldall.depends_on.postgres.condition, "service_healthy");
     for (const name of ["weldall", "contracts", "crm", "tickets", "wiki", "mail", "praxis"]) {
@@ -118,6 +122,7 @@ test("local generator selects mock hosts, isolated Compose, CA trust and loopbac
     assert.equal(config.services.crm.environment.NODE_EXTRA_CA_CERTS, "/local-ca/root.crt");
     assert.equal(config.services.mail.environment.SSL_CERT_FILE, "/local-ca/ca-bundle.crt");
     const caddy = await readFile(new URL("../Caddyfile", import.meta.url), "utf8");
+    assert.ok(caddy.includes("login.seibert.localdev {"));
     for (const origin of [env.WELDALL_ISSUER, env.CONTRACTS_ORIGIN, env.CRM_ORIGIN, env.TICKETS_ORIGIN, env.WIKI_ORIGIN, env.MAIL_ORIGIN, env.PRAXIS_ORIGIN])
       assert.ok(caddy.includes(`${new URL(origin).hostname} {`));
   }, { local: true }));
@@ -176,5 +181,48 @@ test("bootstrap credential format matches upstream AES-GCM envelope; group never
   assert.equal(envelope.keyVersion, credential.encryptionKeyVersion);
   assert.throws(() =>
     encryptProviderToken("id", "short", key.toString("base64")),
+  );
+});
+
+test("Dex pins its image by digest, reads secrets from env and keeps hashes out of git", async () => {
+  const dockerfile = await readFile(new URL("../dex/Dockerfile", import.meta.url), "utf8");
+  assert.match(dockerfile, /^FROM ghcr\.io\/dexidp\/dex:v2\.46\.1@sha256:[0-9a-f]{64}$/m);
+  assert.match(dockerfile, /^COPY config\.yaml \/etc\/dex\/config\.yaml$/m);
+  for (const name of ["config.yaml", "config.local.yaml"]) {
+    const config = await readFile(new URL(`../dex/${name}`, import.meta.url), "utf8");
+    for (const key of ["DEX_HASH_REVIEW", "DEX_HASH_MONITOR", "DEX_HASH_TEAM"])
+      assert.ok(config.includes(`hashFromEnv: ${key}`));
+    assert.ok(config.includes("idEnv: DEX_CLIENT_ID") && config.includes("secretEnv: DEX_CLIENT_SECRET"));
+    assert.equal(/\$2[aby]\$/.test(config), false);
+  }
+  const env = await readFile(new URL("../.env.example", import.meta.url), "utf8");
+  assert.equal(/^DEX_HASH_\w+=./m.test(env), false);
+  assert.equal(/^DEX_CLIENT_SECRET=./m.test(env), false);
+});
+
+test("the model relay is a resource with its own scope, held only by model-demo", () => {
+  const origins = {
+    WELDALL_ISSUER: "https://weldall.example.com",
+    CONTRACTS_ORIGIN: "https://contracts.example.com",
+    CRM_ORIGIN: "https://crm.example.com",
+    TICKETS_ORIGIN: "https://tickets.example.com",
+    WIKI_ORIGIN: "https://wiki.example.com",
+    MAIL_ORIGIN: "https://mail.example.com",
+    PRAXIS_ORIGIN: "https://praxis.example.com",
+    LLM_ORIGIN: "https://llm.example.com",
+  };
+  const services = demoServices(origins);
+  const llm = services.find((x) => x.key === "llm");
+  assert.equal(llm.resourceIdentifier, "https://llm.example.com/launcher/v1/weldall");
+  assert.equal(llm.scope, "llm-proxy:key");
+  assert.equal(llm.skillDiscovery, false);
+  const mail = services.find((x) => x.key === "mail");
+  assert.equal(mail.resourceIdentifier, "https://mail.example.com/api");
+  assert.equal(mail.scope, "mail:read");
+  assert.equal(mail.skillDiscovery, true);
+  assert.deepEqual(DEMO_GROUPS.find((x) => x.id === "model-demo").scopes, ["llm-proxy:key"]);
+  assert.deepEqual(
+    DEMO_GROUPS.filter((x) => x.scopes.includes("llm-proxy:key")).map((x) => x.id),
+    ["model-demo"],
   );
 });

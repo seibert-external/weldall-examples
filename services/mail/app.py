@@ -88,7 +88,10 @@ def create_app(config, redis, now=utc_now):
     weldall.register_routes(app)
     app.include_router(
         provider_router(
-            redis, config["provider_token"], parse_members(config.get("praxis_members", ""))
+            redis,
+            config["provider_token"],
+            parse_members(config.get("praxis_members", "")),
+            parse_members(config.get("model_members", "")),
         )
     )
     protected = [Depends(weldall.require_auth({"scopes": ["mail:read"]}))]

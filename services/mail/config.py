@@ -30,4 +30,6 @@ def read_config():
         "provider_token": os.environ["DEMO_GROUP_PROVIDER_TOKEN"],
         # Comma-separated emails in the praxis-demo group; empty means nobody.
         "praxis_members": os.environ.get("PRAXIS_DEMO_MEMBERS", ""),
+        # Comma-separated emails in the model-demo group; empty means nobody.
+        "model_members": os.environ.get("MODEL_DEMO_MEMBERS", ""),
     }

@@ -283,6 +283,7 @@ try {
         "POSTGRES_URL",
         "WELDALL_ISSUER",
         ...SERVICES.map(([service]) => `${service.toUpperCase()}_ORIGIN`),
+        "LLM_ORIGIN",
         "DEMO_GROUP_PROVIDER_TOKEN",
         "WELDALL_CREDENTIAL_ENCRYPTION_KEY",
       ].flatMap((name) => ["-e", name]),
