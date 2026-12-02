@@ -33,7 +33,7 @@ ticket names its contract, a mail points to its ticket, contract and deal.
 
 | Service | Role | What it shows about a deployment |
 |---|---|---|
-| `weldall` | Authorization server and admin UI, built unmodified from pinned Weldall 0.12.0 source | Upstream runs as one container against PostgreSQL with a public HTTPS origin, an ES256 signing key, a credential-encryption key and an independent connector key-encryption key. Sign-in providers are database rows configured once at `/setup`. Migrations run on start. |
+| `weldall` | Authorization server and admin UI, built unmodified from pinned Weldall 0.13.0 source | Upstream runs as one container against PostgreSQL with a public HTTPS origin, an ES256 signing key, a credential-encryption key and an independent connector key-encryption key. Sign-in providers are database rows configured once at `/setup`. Migrations run on start. |
 | `contracts` | Contract register (TypeScript/Hono), 18 contracts with clauses | HTTP API plus native MCP with an MCP App: deadline radar and contract dossier. |
 | `crm` | CRM (TypeScript/Hono): 12 organisations, contacts, history, 14 deals | HTTP API plus native MCP with an MCP App: pipeline board and deal detail. |
 | `tickets` | Ticket system (TypeScript/Hono), 13 Jira-like tickets with SLA and history | HTTP API plus native MCP with an MCP App: ticket card and ticket list. |
@@ -141,6 +141,17 @@ npx github:seibert-external/weldall-app-devhost --target http://localhost:4101/d
 
 Before the demo is open to everyone, publish the privacy notice and retention policy:
 [German](docs/datenschutz.md), [English](docs/privacy.md).
+
+## Trial instances
+
+[`trial/compose.yaml`](trial/compose.yaml) runs one 14-day trial per company from published images:
+the demo company, the company's own login and model access for everyone of its email domain. Setup,
+domains and the full variable list: [trial/README.md](trial/README.md).
+
+The images come from [`.github/workflows/images.yml`](.github/workflows/images.yml): pull requests
+build them, a push to `main` publishes `seibertgroup/weldall-examples-node`, `-mail` and `-bootstrap`
+for linux/amd64 (like the server image) under `sha-<commit>` and `main`. `compose.yaml` keeps building from
+source, so local changes and the live demo never wait for a publish.
 
 ## Limitations
 

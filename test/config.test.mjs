@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { writeEnv } from "../scripts/generate-env.mjs";
-import { DEMO_GROUPS, DEMO_SCOPES, demoServices, encryptProviderToken } from "../bootstrap/seed.mjs";
+import { generateTrialSecrets } from "../trial/generate-env.mjs";
+import { DEMO_GROUPS, DEMO_SCOPES, demoServices, encryptProviderToken, trialClientPolicy } from "../bootstrap/seed.mjs";
 
 async function withEnv(run, options = {}) {
   const dir = await mkdtemp(join(tmpdir(), "weldall-demo-test-"));
@@ -45,11 +46,11 @@ test("secret generation uses unique keys, safe mode, and refuses overwrite", asy
     assert.notEqual(env.WELDALL_CONNECTOR_KEK, env.WELDALL_CREDENTIAL_ENCRYPTION_KEY);
   }));
 
-test("Compose pins Weldall 0.12.0 and drops removed login variables", async () => {
+test("Compose pins Weldall 0.13.0 and drops removed login variables", async () => {
   const compose = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
   assert.match(
     compose,
-    /&weldall-source https:\/\/github\.com\/seibert-external\/weldall\.git#f57bf013763fef42464e894c427e4a379ce7efb2$/m,
+    /&weldall-source https:\/\/github\.com\/seibert-external\/weldall\.git#e3dbe109db0f4b2a69ea4b0f2396a2e3a875f698$/m,
   );
   for (const removed of [
     "GOOGLE_CLIENT_ID",
@@ -225,4 +226,48 @@ test("the model relay is a resource with its own scope, held only by model-demo"
     DEMO_GROUPS.filter((x) => x.scopes.includes("llm-proxy:key")).map((x) => x.id),
     ["model-demo"],
   );
+});
+
+test("trial secrets: every generated secret except Dex, fresh signing keys", () => {
+  const secrets = generateTrialSecrets();
+  assert.equal(Object.keys(secrets).length, 31);
+  assert.equal("DEX_CLIENT_SECRET" in secrets, false);
+  const keys = Object.entries(secrets).filter(([name]) => name.endsWith("_PRIVATE_JWK"));
+  assert.equal(new Set(keys.map(([, value]) => JSON.parse(value).d)).size, 8);
+  assert.notDeepEqual(generateTrialSecrets(), secrets);
+});
+
+test("trial compose: server matches the pinned source and every variable is documented", async () => {
+  const demo = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
+  const trial = await readFile(new URL("../trial/compose.yaml", import.meta.url), "utf8");
+  const readme = await readFile(new URL("../trial/README.md", import.meta.url), "utf8");
+  // The bootstrap image carries the schema of the server source pinned in compose.yaml.
+  const pinned = /Pinned to Weldall (\d+\.\d+\.\d+)/.exec(demo)[1];
+  assert.match(trial, new RegExp(`seibertgroup/weldall:${pinned.replaceAll(".", "\\.")}$`, "m"));
+  assert.equal(/^\s+build:/m.test(trial), false);
+  assert.equal(/dex|caddy/i.test(trial.replace(/^\s*#.*$/gm, "")), false);
+  const variables = new Set([...trial.matchAll(/\$\{([A-Z0-9_]+)/g)].map((x) => x[1]));
+  for (const name of variables) {
+    // Signing variables are documented once as <S>_SIGNING_*.
+    const signing = /^([A-Z]+)_(SIGNING_(?:KID|PUBLIC_JWK|PRIVATE_JWK))$/.exec(name);
+    const documented = signing
+      ? readme.includes(`\`<S>_${signing[2]}\``) && readme.includes(signing[1])
+      : readme.includes(`\`${name}\``);
+    assert.ok(documented, `${name} is missing from trial/README.md`);
+  }
+});
+
+test("trial client policy: provider weldall, relay key route and host, relay model", async () => {
+  const env = Object.fromEntries(
+    ["WELDALL_ISSUER", "CONTRACTS_ORIGIN", "CRM_ORIGIN", "TICKETS_ORIGIN", "WIKI_ORIGIN", "MAIL_ORIGIN", "PRAXIS_ORIGIN"]
+      .map((name) => [name, `https://acme-${name.toLowerCase()}.trial.example`]),
+  );
+  env.LLM_ORIGIN = "https://acme-llm.trial.example";
+  assert.deepEqual(trialClientPolicy(env), {
+    version: 1,
+    modelKey: { url: "https://acme-llm.trial.example/launcher/v1/weldall/key", hosts: ["acme-llm.trial.example"] },
+    models: { provider: "weldall", allowed: [{ name: "weldall-demo", context_limit: 128000, supports_vision: true }] },
+  });
+  const demo = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
+  assert.equal(demo.includes("SEED_CLIENT_POLICY"), false, "the live demo's policy comes from IaC");
 });
