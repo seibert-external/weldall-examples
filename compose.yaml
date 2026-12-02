@@ -198,6 +198,9 @@ services:
       LLM_UPSTREAM_MODEL: ${LLM_UPSTREAM_MODEL:-deepseek-v4-flash}
       LLM_LIMIT_ACCOUNT: ${LLM_LIMIT_ACCOUNT:-1000}
       LLM_LIMIT_DEMO: ${LLM_LIMIT_DEMO:-3000}
+      # Reports from the mobile app go to this Telegram chat; without both there is no report route.
+      LLM_REPORT_TELEGRAM_TOKEN: ${LLM_REPORT_TELEGRAM_TOKEN:-}
+      LLM_REPORT_TELEGRAM_CHAT: ${LLM_REPORT_TELEGRAM_CHAT:-}
       REDIS_URL: *redis-url
     expose: ["3006"]
     healthcheck:

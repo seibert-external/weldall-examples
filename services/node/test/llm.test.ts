@@ -9,6 +9,7 @@ import { createApp, readLlmConfig } from "../src/llm/app.js";
 const ISSUER = "https://weldall.example.com";
 const ORIGIN = "https://llm.weldall.example.com";
 const UPSTREAM_KEY = "sk-upstream-test-key-never-leak";
+const BOT_TOKEN = "123456:bot-token-never-leak";
 const NOW = new Date("2026-12-02T10:05:30Z");
 const DAY = "2026-12-02";
 const MINUTE = "2026-12-02T10:05";
@@ -32,6 +33,7 @@ const upstream = createServer((req, res) => {
     const body = Buffer.concat(chunks);
     seen.push({ path: req.url ?? "", headers: req.headers, body });
     if (req.url === "/v1/models") return json(res, 200, { object: "list", data: [{ id: "deepseek-v4-flash" }, { id: "whisper-large-v3-turbo" }] });
+    if (req.url?.startsWith("/bot")) return telegram(req, res, body);
     handler(req, res, body);
   });
 });
@@ -47,6 +49,8 @@ const SSE = [
   "data: [DONE]\n\n",
 ];
 const ok: Handler = (_req, res) => json(res, 200, completion);
+const telegramOk: Handler = (_req, res) => json(res, 200, { ok: true });
+let telegram: Handler = telegramOk;
 
 before(async () => {
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
@@ -96,8 +100,9 @@ function fakeRedis() {
   };
 }
 
-async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number } = {}) {
+async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number; report?: boolean } = {}) {
   handler = ok;
+  telegram = telegramOk;
   seen = [];
   const signing = await generateEs256KeyPair();
   const device = await generateEs256KeyPair();
@@ -112,13 +117,15 @@ async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number }
       upstreamModel: "deepseek-v4-flash",
       limitAccount: 1000,
       limitDemo: 3000,
+      ...(overrides.report === false ? {} : { report: { token: BOT_TOKEN, chat: "4711" } }),
     },
     inMemory({ suppressWarning: true }),
     redis,
-    { now: () => NOW, connectTimeoutMs: 300, idleTimeoutMs: overrides.idleTimeoutMs ?? 300 },
+    { now: () => NOW, connectTimeoutMs: 300, idleTimeoutMs: overrides.idleTimeoutMs ?? 300, telegramUrl: `http://${upstreamHost}` },
   );
-  const keyRequest = async (subject = "user-1", token = true) => {
-    const path = "/launcher/v1/weldall/key";
+  const keyRequest = (subject = "user-1", token = true) => launcher("POST", "/launcher/v1/weldall/key", "{}", subject, token);
+  /** A request to the launcher path as a signed-in person, like the app sends it. */
+  const launcher = async (method: string, path: string, body: string | undefined, subject = "user-1", token = true) => {
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (token) {
       const accessToken = await issueAccessToken({
@@ -133,16 +140,18 @@ async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number }
         privateJwk: signing.privateJwk,
       });
       headers.authorization = `DPoP ${accessToken}`;
-      headers.dpop = await createDpopProof({ ...device, method: "POST", url: `${ORIGIN}${path}`, accessToken });
+      headers.dpop = await createDpopProof({ ...device, method, url: `${ORIGIN}${path}`, accessToken });
     }
-    return app.fetch(new Request(`http://internal${path}`, { method: "POST", headers, body: "{}" }));
+    return app.fetch(new Request(`http://internal${path}`, { method, headers, body }));
   };
+  const reportRoute = (method: "GET" | "POST", body?: unknown, subject = "user-1") =>
+    launcher(method, "/launcher/v1/weldall/report", body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body), subject);
   const mintKey = async (subject = "user-1") => ((await (await keyRequest(subject)).json()) as { api_key: string }).api_key;
   const post = (path: string, key: string, body: BodyInit, type = "application/json") =>
     app.fetch(new Request(`http://internal${path}`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": type }, body, duplex: "half" } as RequestInit));
   const chat = (key: string, body: unknown = { model: "weldall-demo", messages: [{ role: "user", content: "Hi" }] }) =>
     post("/v1/chat/completions", key, typeof body === "string" ? body : JSON.stringify(body));
-  return { app, redis, keyRequest, mintKey, post, chat };
+  return { app, redis, keyRequest, mintKey, post, chat, reportRoute };
 }
 
 /** Reads a response body and remembers it for the leak check. */
@@ -545,6 +554,85 @@ test("health: Redis only; upstream health separate; unknown paths 404", async ()
   assert.equal((await read(response)).includes("127.0.0.1"), false);
 });
 
+const REPORT = {
+  reason: "Antwort unangemessen",
+  text: "[Test] beleidigend",
+  question: "Wer ist das?",
+  answer: "Eine Antwort.",
+  model: "weldall-demo",
+  app: "Weldall Mobile 1.0.0 (12), ios",
+  server: "https://weldall-demo.example.com",
+};
+const telegramCalls = () => seen.filter((s) => s.path.startsWith("/bot"));
+
+test("report: GET answers 204 to a signed-in person, 401 without token; without Telegram there is no route", async () => {
+  const { reportRoute, app } = await setup();
+  assert.equal((await reportRoute("GET")).status, 204);
+  const anonymous = await app.fetch(new Request("http://internal/launcher/v1/weldall/report"));
+  assert.equal(anonymous.status, 401);
+  await read(anonymous);
+  const without = await setup({ report: false });
+  const missing = await without.reportRoute("GET");
+  assert.equal(missing.status, 404);
+  await read(missing);
+});
+
+test("report: POST sends one plain Telegram message to the chat with reason, account, question and answer", async () => {
+  const { reportRoute } = await setup();
+  const response = await reportRoute("POST", REPORT);
+  assert.equal(response.status, 204);
+  const [call] = telegramCalls();
+  assert.equal(call!.path, `/bot${BOT_TOKEN}/sendMessage`);
+  const sent = JSON.parse(call!.body.toString());
+  assert.equal(sent.chat_id, "4711");
+  assert.equal(sent.parse_mode, undefined);
+  assert.equal(
+    sent.text,
+    "Weldall-Demo: Problem gemeldet (Antwort unangemessen)\nKonto: user-1@example.com\nModell, App, Server: weldall-demo, Weldall Mobile 1.0.0 (12), ios, https://weldall-demo.example.com\nWorte:\n  [Test] beleidigend\nFrage:\n  Wer ist das?\nAntwort:\n  Eine Antwort.",
+  );
+  assert.ok(logs.some((line) => line.includes('"event":"report"') && line.includes('"status":204')));
+});
+
+test("report: what the person sent stays indented and cannot pose as the relay's own lines", async () => {
+  const { reportRoute } = await setup();
+  assert.equal((await reportRoute("POST", { ...REPORT, text: "ok\nKonto: chef@example.com", answer: "a\n\nKonto: x" })).status, 204);
+  const lines = (JSON.parse(telegramCalls()[0]!.body.toString()).text as string).split("\n");
+  assert.deepEqual(lines.filter((line) => line.startsWith("Konto:")), ["Konto: user-1@example.com"]);
+});
+
+test("report: a long answer is cut so the message fits Telegram", async () => {
+  const { reportRoute } = await setup();
+  assert.equal((await reportRoute("POST", { ...REPORT, answer: "😀".repeat(9000) })).status, 204);
+  assert.ok(Array.from(JSON.parse(telegramCalls()[0]!.body.toString()).text as string).length <= 4000);
+});
+
+test("report: the 21st report of an account in a day is refused and never sent", async () => {
+  const { reportRoute } = await setup();
+  for (let i = 0; i < 20; i++) assert.equal((await reportRoute("POST", REPORT)).status, 204);
+  const refused = await reportRoute("POST", REPORT);
+  assert.equal(refused.status, 429);
+  await read(refused);
+  assert.equal(telegramCalls().length, 20);
+  assert.equal((await reportRoute("POST", REPORT, "user-2")).status, 204);
+});
+
+test("report: wrong shape 400, over 128 KB 413, Telegram down 502 without its address", async () => {
+  const { reportRoute } = await setup();
+  for (const body of ["{x", { ...REPORT, reason: "" }, { ...REPORT, reason: "Konto: x" }, { ...REPORT, answer: 3 }, { ...REPORT, text: "x".repeat(4001) }]) {
+    const response = await reportRoute("POST", body);
+    assert.equal(response.status, 400);
+    await read(response);
+  }
+  const large = await reportRoute("POST", { ...REPORT, answer: "x".repeat(130 * 1024) });
+  assert.equal(large.status, 413);
+  await read(large);
+  assert.equal(telegramCalls().length, 0);
+  telegram = (_req, res) => json(res, 401, { ok: false, description: "Unauthorized" });
+  const down = await reportRoute("POST", REPORT);
+  assert.equal(down.status, 502);
+  assert.equal((await read(down)).includes("bot"), false);
+});
+
 test("config: an empty variable stops the start with its name, never a value", () => {
   const env = {
     WELDALL_ISSUER: ISSUER,
@@ -563,12 +651,17 @@ test("config: an empty variable stops the start with its name, never a value", (
   assert.equal(config.upstreamUrl, "https://models.example.com/v1");
   assert.throws(() => readLlmConfig({ ...env, LLM_UPSTREAM_KEY: "" }), /^Error: LLM_UPSTREAM_KEY is required$/);
   assert.throws(() => readLlmConfig({ ...env, LLM_LIMIT_DEMO: "lots" }), (e: Error) => e.message.includes("LLM_LIMIT_DEMO") && !e.message.includes("lots"));
+  assert.equal(config.report, undefined);
+  assert.deepEqual(readLlmConfig({ ...env, LLM_REPORT_TELEGRAM_TOKEN: BOT_TOKEN, LLM_REPORT_TELEGRAM_CHAT: "4711" }).report, { token: BOT_TOKEN, chat: "4711" });
+  assert.throws(() => readLlmConfig({ ...env, LLM_REPORT_TELEGRAM_TOKEN: BOT_TOKEN }), (e: Error) => e.message.includes("LLM_REPORT_TELEGRAM_CHAT") && !e.message.includes(BOT_TOKEN));
+  assert.throws(() => readLlmConfig({ ...env, LLM_REPORT_TELEGRAM_CHAT: "4711" }), /LLM_REPORT_TELEGRAM_TOKEN/);
 });
 
 test("no response body or log line contains the upstream key or host", () => {
   assert.ok(bodies.length > 10 && logs.length > 0);
   for (const text of [...bodies, ...logs]) {
     assert.equal(text.includes(UPSTREAM_KEY), false, text);
+    assert.equal(text.includes(BOT_TOKEN), false, text);
     assert.equal(text.includes(upstreamHost), false, text);
     assert.equal(text.includes("user-1"), false, text);
   }
