@@ -77,7 +77,7 @@ try {
     headers: { authorization: `Token ${values.DEMO_GROUP_PROVIDER_TOKEN}` },
   });
   assert.equal(group.status, 200);
-  assert.deepEqual(group.body.map((g) => g.ou), ["demo-readers", "praxis-demo"]);
+  assert.deepEqual(group.body.map((g) => g.ou), ["demo-readers", "praxis-demo", "model-demo"]);
   console.log("PASS local trust: Python and Node trust Caddy; protected directory reachable over HTTPS.");
 
   for (const [service, origin, path, expected] of [

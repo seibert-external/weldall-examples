@@ -96,7 +96,7 @@ function fakeRedis() {
   };
 }
 
-async function setup(overrides: { upstreamUrl?: string } = {}) {
+async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number } = {}) {
   handler = ok;
   seen = [];
   const signing = await generateEs256KeyPair();
@@ -115,7 +115,7 @@ async function setup(overrides: { upstreamUrl?: string } = {}) {
     },
     inMemory({ suppressWarning: true }),
     redis,
-    { now: () => NOW, connectTimeoutMs: 300, idleTimeoutMs: 300 },
+    { now: () => NOW, connectTimeoutMs: 300, idleTimeoutMs: overrides.idleTimeoutMs ?? 300 },
   );
   const keyRequest = async (subject = "user-1", token = true) => {
     const path = "/launcher/v1/weldall/key";
@@ -473,6 +473,25 @@ test("transcriptions: forwarded unchanged with the upstream key and counted", as
   assert.deepEqual(forwarded.body, raw);
   assert.equal(redis.values.get(`llm:day:${DAY}:user-1`), "1");
   assert.equal((await post("/v1/audio/transcriptions", "wd_unknown", raw, type)).status, 401);
+});
+
+test("transcriptions: slow upstream headers use the idle timeout; chat keeps the short one", async () => {
+  const { post, mintKey } = await setup({ idleTimeoutMs: 2000 });
+  const key = await mintKey();
+  const slow: Handler = (_req, res) => void setTimeout(() => json(res, 200, { text: "spät", ...completion }), 600);
+  handler = slow;
+  const form = new FormData();
+  form.set("model", "whisper-large-v3-turbo");
+  form.set("file", new Blob([new Uint8Array([1])], { type: "audio/wav" }), "a.wav");
+  const encoded = new Response(form);
+  const type = encoded.headers.get("content-type")!;
+  const raw = Buffer.from(await encoded.arrayBuffer());
+  const transcription = await post("/v1/audio/transcriptions", key, raw, type);
+  assert.equal(transcription.status, 200);
+  assert.equal(JSON.parse(await read(transcription)).text, "spät");
+  handler = slow;
+  const chat = await post("/v1/chat/completions", key, Buffer.from(JSON.stringify({ model: "weldall-demo", messages: [] })), "application/json");
+  assert.equal(chat.status, 502);
 });
 
 test("health: Redis only; upstream health separate; unknown paths 404", async () => {

@@ -40,6 +40,8 @@ ticket names its contract, a mail points to its ticket, contract and deal.
 | `wiki` | Wiki (TypeScript/Hono), 10 Confluence-like pages in 4 spaces | HTTP API only. |
 | `mail` | Shared sales mailbox (Python/FastAPI), 12 messages | The Python SDK, and the group provider interface: the authorization server calls a Token-authenticated directory on this service to resolve group membership. |
 | `praxis` | Practice management of an invented dental practice in Brakenstedt (TypeScript/Hono): 140 patients with prophylaxis recall, an appointment book for three practitioners | HTTP API plus native MCP with an MCP App: recall cockpit, week plan, no-shows and patient card. For customer demos: only the `praxis-demo` group reads it, not `demo-readers`. |
+| `llm` | Model relay for the mobile app (TypeScript/Hono) | Weldall issues a 24 h app key (scope `llm-proxy:key`, group `model-demo`); the relay forwards chat and dictation to the model server with per-account and demo-wide daily limits. |
+| `dex` | Second sign-in provider with three fixed password accounts | For app review and monitoring, where CSG sign-in has no passwords. See "Password accounts (Dex)". |
 | `postgres` | Database | Stores users, grants, resources, skill catalogs and audit records. |
 | `redis` | Replay store | DPoP proofs are single-use. The APIs stop answering when Redis is unreachable. |
 | `bootstrap` | One-shot job that exits 0 | Registers resources, scopes and the `demo-readers` and `praxis-demo` groups in one transaction. The same changes are available in the admin UI. |
@@ -130,7 +132,7 @@ npx github:seibert-external/weldall-app-devhost --target http://localhost:4101/d
    Coolify; it never goes into a file in git, and the relay does not start without it.
 3. Deploy `compose.yaml`. In Coolify: build pack *Docker Compose*, compose location `/compose.yaml`,
    domains on `weldall:3000`, `contracts:3001`, `crm:8000`, `tickets:3003`, `wiki:3004`,
-   `mail:8000`, `praxis:3005` and `llm:3006`. `postgres`, `redis` and `bootstrap` belong to this Compose project; they need neither
+   `mail:8000`, `praxis:3005`, `llm:3006` and `dex:5556` (host `weldall-demo-login.public.seibert.diy`). `postgres`, `redis` and `bootstrap` belong to this Compose project; they need neither
    a domain nor a separate database resource.
 4. Open `https://<WELDALL_ISSUER>/setup` and register an OIDC provider. The form displays the
    callback URL to register with the provider. Authorization answers `503` until this step is done.

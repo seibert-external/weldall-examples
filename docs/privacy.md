@@ -1,6 +1,6 @@
 # Privacy notice and retention for the Weldall demo
 
-As of November 2026.
+As of December 2026.
 
 ## What this is
 
@@ -27,7 +27,7 @@ The demo APIs (contracts, CRM, tickets, wiki, mailbox, practice) store no querie
 - a hash of each security proof (DPoP proof) until it expires, to prevent reuse (minutes);
 - while checking group membership, your e-mail address for 5 minutes, under a hash of the address.
 
-Model relay for the mobile app: only accounts in the group `model-demo` can get an app key; the operator keeps their e-mail addresses in the deployment configuration. The app key is valid for 24 hours and is stored only as a hash, mapped to your identifier at the sign-in provider. The app sends chat input, attachments (images) and dictation recordings through the relay (weldall-demo-llm.public.seibert.diy) to Seibert Group's own model server (vllm.seibert.tools); the relay does not store them. To limit usage it keeps a daily request counter per account (48 hours), a per-minute counter (2 minutes) and a daily counter for the whole demo. For each model request it writes one log line with a shortened account hash (the first 8 hex characters of the SHA-256 of the identifier), status, duration and token counts, never content, key, e-mail address or identifier.
+Model relay for the mobile app: only accounts in the group `model-demo` can get an app key; the operator keeps their e-mail addresses in the deployment configuration. The app key is valid for 24 hours and is stored only as a hash, mapped to your user ID. The app sends chat input, attachments (images) and dictation recordings through the relay (weldall-demo-llm.public.seibert.diy) to Seibert Group's own model server (vllm.seibert.tools); the relay does not store them. To limit usage it keeps a daily request counter per account (48 hours), a per-minute counter (2 minutes) and a daily counter for the whole demo. For each model request it writes at least one log line with a shortened hash of the user ID (the first 8 hex characters of the SHA-256), status, duration, token counts (where the model reports them) and whether a limit was reached, never content, key or e-mail address.
 
 Every verified identity gets read access to the company demo data (group `demo-readers`), never administration rights. Only the accounts the operator lists get read access to the dental practice (group `praxis-demo`); their email addresses are kept in the deployment configuration for that purpose.
 

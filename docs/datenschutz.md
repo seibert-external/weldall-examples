@@ -1,6 +1,6 @@
 # Datenschutzhinweis und Löschfrist der Weldall-Demo
 
-Stand: November 2026.
+Stand: Dezember 2026.
 
 ## Worum es geht
 
@@ -27,7 +27,7 @@ Die Demo-Schnittstellen (Verträge, CRM, Tickets, Wiki, Postfach, Praxis) speich
 - ein Hashwert jedes Sicherheitsnachweises (DPoP-Proof) bis zu dessen Ablauf, gegen Wiederverwendung (Minuten);
 - beim Prüfen der Gruppenzugehörigkeit Ihre E-Mail-Adresse für 5 Minuten, unter einem Hashwert der Adresse.
 
-Modell-Relay für die mobile App: Nur Konten der Gruppe `model-demo` erhalten einen App-Schlüssel; ihre E-Mail-Adressen trägt der Betreiber in der Konfiguration des Deployments ein. Der App-Schlüssel gilt 24 Stunden und wird nur als Hashwert gespeichert, zugeordnet zu Ihrer Kennung beim Anmeldeanbieter. Chat-Eingaben, Anhänge (Bilder) und Diktat-Aufnahmen schickt die App über das Relay (weldall-demo-llm.public.seibert.diy) an den eigenen Modellserver der Seibert Group (vllm.seibert.tools); das Relay speichert sie nicht. Es führt je Konto einen Tageszähler der Anfragen (48 Stunden) und einen Minutenzähler (2 Minuten) sowie einen Tageszähler für die gesamte Demo, um die Nutzung zu begrenzen. Pro Modellanfrage schreibt es eine Protokollzeile mit einem gekürzten Konto-Hashwert (die ersten 8 Hexzeichen des SHA-256 der Kennung), Status, Dauer und Token-Zahlen, nie Inhalte, Schlüssel, E-Mail-Adresse oder Kennung.
+Modell-Relay für die mobile App: Nur Konten der Gruppe `model-demo` erhalten einen App-Schlüssel; ihre E-Mail-Adressen trägt der Betreiber in der Konfiguration des Deployments ein. Der App-Schlüssel gilt 24 Stunden und wird nur als Hashwert gespeichert, zugeordnet zu Ihrer Benutzer-ID. Chat-Eingaben, Anhänge (Bilder) und Diktat-Aufnahmen schickt die App über das Relay (weldall-demo-llm.public.seibert.diy) an den eigenen Modellserver der Seibert Group (vllm.seibert.tools); das Relay speichert sie nicht. Es führt je Konto einen Tageszähler der Anfragen (48 Stunden) und einen Minutenzähler (2 Minuten) sowie einen Tageszähler für die gesamte Demo, um die Nutzung zu begrenzen. Pro Modellanfrage schreibt es mindestens eine Protokollzeile mit einem gekürzten Hashwert der Benutzer-ID (die ersten 8 Hexzeichen des SHA-256), Status, Dauer, Token-Zahlen (soweit das Modell sie meldet) und der Angabe, ob ein Limit erreicht wurde, nie Inhalte, Schlüssel oder E-Mail-Adresse.
 
 Jede bestätigte Identität erhält Lesezugriff auf die Firmen-Demodaten (Gruppe `demo-readers`), nie Verwaltungsrechte. Lesezugriff auf die Zahnarztpraxis (Gruppe `praxis-demo`) erhalten nur die Konten, die der Betreiber einträgt; ihre E-Mail-Adressen stehen dafür in der Konfiguration des Deployments.
 

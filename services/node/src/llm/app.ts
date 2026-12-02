@@ -133,9 +133,9 @@ export function createApp(
   };
 
   /** Sends one counted request upstream and streams the answer back unchanged. */
-  async function forward(path: string, prepared: Prepared, acct: string, release: () => void, started: number) {
+  async function forward(path: string, prepared: Prepared, acct: string, release: () => void, started: number, headerTimeoutMs: number) {
     const abort = new AbortController();
-    let timer = setTimeout(() => abort.abort(), connectTimeoutMs);
+    let timer = setTimeout(() => abort.abort(), headerTimeoutMs);
     let finished = false;
     const finish = (status: number, extra: Record<string, unknown> = {}) => {
       if (finished) return;
@@ -202,7 +202,7 @@ export function createApp(
   }
 
   /** Key, size, request and limit checks shared by chat and transcription. */
-  async function relay(request: Request, path: string, prepare: (body: Uint8Array<ArrayBuffer>, type: string) => Promise<Prepared | Response>) {
+  async function relay(request: Request, path: string, headerTimeoutMs: number, prepare: (body: Uint8Array<ArrayBuffer>, type: string) => Promise<Prepared | Response>) {
     const started = Date.now();
     let acct: string | undefined;
     const done = (response: Response) => {
@@ -236,7 +236,7 @@ export function createApp(
       log({ event: "limit", acct, limit: exceeded });
       return done(limited(exceeded, config));
     }
-    return forward(path, prepared, acct, release!, started);
+    return forward(path, prepared, acct, release!, started, headerTimeoutMs);
   }
 
   app.post("/launcher/v1/weldall/key", weldall.protect({ scopes: [SCOPE] }), async (c) => {
@@ -271,7 +271,7 @@ export function createApp(
   });
 
   app.post("/v1/chat/completions", (c) =>
-    relay(c.req.raw, "/chat/completions", async (raw) => {
+    relay(c.req.raw, "/chat/completions", connectTimeoutMs, async (raw) => {
       let body: Record<string, unknown>;
       try {
         body = JSON.parse(new TextDecoder().decode(raw));
@@ -290,8 +290,9 @@ export function createApp(
     }),
   );
 
+  // The upstream sends headers only after the whole transcription, so the idle timeout also bounds processing.
   app.post("/v1/audio/transcriptions", (c) =>
-    relay(c.req.raw, "/audio/transcriptions", async (body, type) => {
+    relay(c.req.raw, "/audio/transcriptions", idleTimeoutMs, async (body, type) => {
       try {
         if (!(await upstreamModels()).includes(WHISPER)) return refuse(404, "Diktat ist gerade nicht verfügbar.", "invalid_request_error", "model_not_found");
       } catch {
