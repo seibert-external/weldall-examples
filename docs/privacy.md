@@ -4,7 +4,7 @@ As of November 2026.
 
 ## What this is
 
-The demo shows Weldall with the systems of an invented company (Brakenstedt Antriebstechnik GmbH). For customer demos there is also an invented dental practice that only enabled accounts see. All companies, people, patients, appointments, contracts, tickets, wiki pages and e-mails in it are invented; any resemblance to real companies or people is unintended. The demo is read-only and does not call language models. What you type into the chat stays in your client and with the model provider your client uses; the demo only receives the requests the agent sends to its APIs.
+The demo shows Weldall with the systems of an invented company (Brakenstedt Antriebstechnik GmbH). For customer demos there is also an invented dental practice that only enabled accounts see. All companies, people, patients, appointments, contracts, tickets, wiki pages and e-mails in it are invented; any resemblance to real companies or people is unintended. The demo is read-only. What you type into the chat of the Weldall client stays in your client and with the model provider your client uses; the demo only receives the requests the agent sends to its APIs. The exception is the mobile app: for enabled accounts (group `model-demo`) there is a model relay, see below.
 
 Controller: Seibert Group GmbH, Luisenstraße 37-39, 65185 Wiesbaden, Germany. Privacy contact: datenschutz@seibert.group, data protection officer: dsb@seibert.group.
 
@@ -20,12 +20,14 @@ You sign in with your account at the Seibert Customer Login (customer.seibert.gr
 | Audit events: time, type (e.g. sign-in, token issued for an API), your user ID and e-mail address, client ID, outcome, technical details | Accountability and abuse detection |
 | Skill retrievals: which skill, your user ID and name, time | Skill usage statistics |
 
-The demo stores no tokens from the sign-in provider.
+The demo stores no tokens from the sign-in provider. For review and test accounts the operator lists, there is also a password sign-in through a separate sign-in service (weldall-demo-login.public.seibert.diy, Dex). It keeps its session data in memory only; it is lost on restart.
 
 The demo APIs (contracts, CRM, tickets, wiki, mailbox, practice) store no queries and write no access logs. Stored briefly:
 
 - a hash of each security proof (DPoP proof) until it expires, to prevent reuse (minutes);
 - while checking group membership, your e-mail address for 5 minutes, under a hash of the address.
+
+Model relay for the mobile app: only accounts in the group `model-demo` can get an app key; the operator keeps their e-mail addresses in the deployment configuration. The app key is valid for 24 hours and is stored only as a hash, mapped to your identifier at the sign-in provider. The app sends chat input, attachments (images) and dictation recordings through the relay (weldall-demo-llm.public.seibert.diy) to Seibert Group's own model server (vllm.seibert.tools); the relay does not store them. To limit usage it keeps a daily request counter per account (48 hours), a per-minute counter (2 minutes) and a daily counter for the whole demo. For each model request it writes one log line with a shortened account hash (the first 8 hex characters of the SHA-256 of the identifier), status, duration and token counts, never content, key, e-mail address or identifier.
 
 Every verified identity gets read access to the company demo data (group `demo-readers`), never administration rights. Only the accounts the operator lists get read access to the dental practice (group `praxis-demo`); their email addresses are kept in the deployment configuration for that purpose.
 
@@ -36,6 +38,7 @@ Every request necessarily processes your IP address. For operation and security,
 - User accounts, sessions, audit events and skill retrievals: until you ask for deletion or we reset the demo. Weldall does not delete these by itself.
 - Logs: as long as needed for operation and security.
 - Security proofs and group lookups: automatically on expiry (minutes).
+- Model relay: app key 24 hours, daily counter 48 hours, per-minute counter 2 minutes, each automatically on expiry. The relay does not store chat input, attachments or recordings. The log lines follow the retention for logs.
 - A full reset of the demo deletes all stored data.
 
-You can request access to or deletion of your account at any time: datenschutz@seibert.group. Your rights under the GDPR (access, rectification, erasure, restriction, objection, complaint to a supervisory authority) are unaffected. Legal bases: Art. 6(1)(b) GDPR for the account and sign-in, Art. 6(1)(f) GDPR for audit events, skill retrievals and logs; our legitimate interest is secure and stable operation.
+You can request access to or deletion of your account at any time: datenschutz@seibert.group. Your rights under the GDPR (access, rectification, erasure, restriction, objection, complaint to a supervisory authority) are unaffected. Legal bases: Art. 6(1)(b) GDPR for the account and sign-in, Art. 6(1)(f) GDPR for audit events, skill retrievals, logs and limiting the use of the model relay; our legitimate interest is secure and stable operation.
