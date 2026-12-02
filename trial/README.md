@@ -49,7 +49,7 @@ Build-time: none. All variables are runtime variables.
 
 | Variable | Secret | Source | Meaning |
 |---|---|---|---|
-| `DEMO_IMAGE_TAG` | no | provisioning | Published demo image tag, `sha-<commit of weldall-examples>` |
+| `DEMO_IMAGE_TAG` | no | provisioning | Published demo image tag `sha-<commit>`: the same commit `trial/compose.yaml` is deployed from, so server and bootstrap schema match |
 | `TRIAL_PREFIX` | no | provisioning | Host prefix of the instance, e.g. the company slug |
 | `TRIAL_DOMAIN` | no | provisioning | Parent domain covered by the edge wildcard certificate |
 | `WELDALL_INSTALL_ADMIN_EMAIL` | no | provisioning | First admin, the person who started the trial |
