@@ -242,7 +242,8 @@ export function createApp(
     const body = await readLimited(request);
     if (!body) return done(refuse(413, "Die Anfrage ist größer als 12 MB.", "invalid_request_error", "request_too_large"));
     const prepared = await prepare(body, request.headers.get("content-type") ?? "");
-    if (prepared instanceof Response) return done(prepared);
+    // Not instanceof: @hono/node-server replaces the global Response, so a refusal built here is no instance of it.
+    if ("status" in prepared) return done(prepared);
     const release = slots.acquire(subject);
     let exceeded: Limit | null = release ? null : "concurrent";
     if (release) {

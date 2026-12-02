@@ -573,3 +573,24 @@ test("no response body or log line contains the upstream key or host", () => {
     assert.equal(text.includes("user-1"), false, text);
   }
 });
+
+// Last on purpose: serve() replaces the global Response, as in production.
+test("served by @hono/node-server: refusals before forwarding keep their status", async () => {
+  const { serve } = await import("@hono/node-server");
+  const { app, mintKey } = await setup();
+  const key = await mintKey();
+  const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  const { port } = server.address() as AddressInfo;
+  const send = (body: string) =>
+    fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body });
+  try {
+    assert.equal((await send(JSON.stringify({ model: "gpt-4", messages: [] }))).status, 404);
+    assert.equal((await send("{x")).status, 400);
+    const image = [{ role: "user", content: [{ type: "image_url", image_url: { url: "https://example.com/a.png" } }] }];
+    assert.equal((await send(JSON.stringify({ model: "weldall-demo", messages: image }))).status, 400);
+    assert.equal(seen.length, 0);
+  } finally {
+    server.close();
+  }
+});
