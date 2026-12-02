@@ -7,6 +7,7 @@ export interface RedisLike {
 
 export const PER_MINUTE = 60;
 export const CONCURRENT = 2;
+export const REPORTS_PER_DAY = 20;
 const DAY_TTL = 48 * 3600;
 const MINUTE_TTL = 120;
 
@@ -56,4 +57,9 @@ export function concurrency() {
       };
     },
   };
+}
+
+/** Counts one report of an account; true when it is over the day's limit. Throws when Redis fails. */
+export async function countReport(redis: RedisLike, subject: string, now: Date): Promise<boolean> {
+  return (await count(redis, `llm:report:${now.toISOString().slice(0, 10)}:${subject}`, DAY_TTL)) > REPORTS_PER_DAY;
 }

@@ -40,7 +40,7 @@ ticket names its contract, a mail points to its ticket, contract and deal.
 | `wiki` | Wiki (TypeScript/Hono), 10 Confluence-like pages in 4 spaces | HTTP API only. |
 | `mail` | Shared sales mailbox (Python/FastAPI), 12 messages | The Python SDK, and the group provider interface: the authorization server calls a Token-authenticated directory on this service to resolve group membership. |
 | `praxis` | Practice management of an invented dental practice in Brakenstedt (TypeScript/Hono): 140 patients with prophylaxis recall, an appointment book for three practitioners | HTTP API plus native MCP with an MCP App: recall cockpit, week plan, no-shows and patient card. For customer demos: only the `praxis-demo` group reads it, not `demo-readers`. |
-| `llm` | Model relay for the mobile app (TypeScript/Hono) | Weldall issues a 24 h app key (scope `llm-proxy:key`, group `model-demo`); the relay forwards chat and dictation to the model server with per-account and demo-wide daily limits. |
+| `llm` | Model relay for the mobile app (TypeScript/Hono) | Weldall issues a 24 h app key (scope `llm-proxy:key`, group `model-demo`); the relay forwards chat and dictation to the model server with per-account and demo-wide daily limits. Reports of answers ("Problem melden") go to `/launcher/v1/weldall/report` and on to Telegram. |
 | `dex` | Second sign-in provider with three fixed password accounts | For app review and monitoring, where CSG sign-in has no passwords. See "Password accounts (Dex)". |
 | `postgres` | Database | Stores users, grants, resources, skill catalogs and audit records. |
 | `redis` | Replay store | DPoP proofs are single-use. The APIs stop answering when Redis is unreachable. |
