@@ -291,7 +291,14 @@ test("chat: only the OpenAI chat fields reach the upstream", async () => {
 test("chat: media only as data: URI; any other URL is refused with 400 and never forwarded", async () => {
   const { chat, mintKey } = await setup();
   const key = await mintKey();
-  const ask = (part: unknown) => chat(key, { model: "weldall-demo", messages: [{ role: "user", content: [{ type: "text", text: "Was ist das?" }, part] }] });
+  const ask = (part: unknown) =>
+    chat(key, {
+      model: "weldall-demo",
+      messages: [
+        { role: "user", content: "Hallo" },
+        { role: "tool", tool_call_id: "t1", content: [{ type: "text", text: "Was ist das?" }, part] },
+      ],
+    });
   const refused = [
     { type: "image_url", image_url: { url: "http://169.254.169.254/latest/meta-data/" } },
     { type: "image_url", image_url: { url: "https://example.com/a.png" } },
@@ -300,6 +307,9 @@ test("chat: media only as data: URI; any other URL is refused with 400 and never
     { type: "image_url", image_url: {} },
     { type: "video_url", video_url: { url: "https://example.com/a.mp4" } },
     { type: "audio_url", audio_url: { url: "http://internal/a.wav" } },
+    { image_url: "http://10.0.0.1/a.png" },
+    { type: "input_image", image_url: "https://example.com/a.png" },
+    { type: "image_url", image_url: { url: "https://example.com/a.png" }, uuid: "u1" },
   ];
   for (const part of refused) {
     const response = await ask(part);
@@ -308,11 +318,14 @@ test("chat: media only as data: URI; any other URL is refused with 400 and never
     assert.equal(error.type, "invalid_request_error");
     assert.equal(error.code, "invalid_image_url");
   }
+  const object = await chat(key, { model: "weldall-demo", messages: [{ role: "user", content: { type: "image_url", image_url: { url: "http://10.0.0.1/" } } }] });
+  assert.equal(object.status, 400);
+  await read(object);
   assert.equal(seen.length, 0);
   const allowed = await ask({ type: "image_url", image_url: { url: "data:image/jpeg;base64,/9j/4AAQ", detail: "auto" } });
   assert.equal(allowed.status, 200);
   await read(allowed);
-  assert.equal(lastSeen().messages[0].content[1].image_url.url, "data:image/jpeg;base64,/9j/4AAQ");
+  assert.equal(lastSeen().messages[1].content[1].image_url.url, "data:image/jpeg;base64,/9j/4AAQ");
 });
 
 test("chat: request 1001 of an account and 3001 overall are refused, others still pass", async () => {

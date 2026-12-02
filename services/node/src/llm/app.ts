@@ -97,14 +97,16 @@ function usage(text: string) {
 }
 
 /**
- * True when every media part (image_url, video_url, audio_url, any *_url) carries a data: URI.
+ * True when every content is a string, null or a list of parts, and every media part
+ * (image_url, video_url, audio_url, any *_url) carries a data: URI.
  * The upstream would fetch any other URL itself, from inside our network.
  */
 function inlineMediaOnly(messages: unknown) {
   if (!Array.isArray(messages)) return true;
   return messages.every((message) => {
     const content = (message as { content?: unknown } | null)?.content;
-    if (!Array.isArray(content)) return true;
+    if (content === undefined || content === null || typeof content === "string") return true;
+    if (!Array.isArray(content)) return false;
     return content.every((part) =>
       Object.entries((part ?? {}) as Record<string, unknown>).every(([field, value]) => {
         if (!field.endsWith("_url")) return true;
