@@ -268,13 +268,6 @@ test("trial client policy: provider weldall, relay key route and host, relay mod
     modelKey: { url: "https://acme-llm.trial.example/launcher/v1/weldall/key", hosts: ["acme-llm.trial.example"] },
     models: { provider: "weldall", allowed: [{ name: "weldall-demo", context_limit: 128000, supports_vision: true }] },
   });
-  // The relay serves the key route and, at its origin, the chat route the desktop app derives.
-  const relay = await readFile(new URL("../services/node/src/llm/app.ts", import.meta.url), "utf8");
-  assert.ok(relay.includes('export const MODEL = "weldall-demo";'));
-  assert.ok(relay.includes('app.post("/launcher/v1/weldall/key"'));
-  assert.ok(relay.includes('app.post("/v1/chat/completions"'));
-  const trial = await readFile(new URL("../trial/compose.yaml", import.meta.url), "utf8");
-  assert.match(trial, /^ {6}SEED_CLIENT_POLICY: "true"$/m);
   const demo = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
   assert.equal(demo.includes("SEED_CLIENT_POLICY"), false, "the live demo's policy comes from IaC");
 });

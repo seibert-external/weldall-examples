@@ -62,9 +62,6 @@ Build-time: none. All variables are runtime variables.
 | `LLM_UPSTREAM_MODEL` | no | default `deepseek-v4-flash` | Upstream model alias |
 | `LLM_LIMIT_ACCOUNT` | no | default `1000` | Requests per person per UTC day |
 | `LLM_LIMIT_DEMO` | no | default `3000` | Requests per instance per UTC day |
-| `LLM_LIMIT_PER_MINUTE` | no | default `60` | Requests per person per minute |
-| `LLM_LIMIT_CONCURRENT` | no | default `2` | Open requests per person |
-| `LLM_MAX_TOKENS` | no | default `8192` | Cap on answer tokens per request |
 | `PRAXIS_DEMO_MEMBERS` | no | default empty | Emails that may read the dental practice |
 | `POSTGRES_PASSWORD` | yes | `generate-env.mjs` | Database password |
 | `REDIS_PASSWORD` | yes | `generate-env.mjs` | Redis password |

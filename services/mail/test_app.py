@@ -407,3 +407,4 @@ def test_model_group_only_for_listed_members():
     assert groups_for("", "Anyone@example.com", trial)[0] == ["demo-readers", "model-demo"]
     assert groups_for("", "anyone@sub.example.com", trial)[0] == ["demo-readers"]
     assert groups_for("", "anyone@example.com.evil.test", trial)[0] == ["demo-readers"]
+    assert groups_for("", "anyone@example.org", "example.com example.org")[0] == ["demo-readers", "model-demo"]

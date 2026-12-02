@@ -112,9 +112,6 @@ async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number }
       upstreamModel: "deepseek-v4-flash",
       limitAccount: 1000,
       limitDemo: 3000,
-      limitPerMinute: 60,
-      limitConcurrent: 2,
-      maxTokens: 8192,
     },
     inMemory({ suppressWarning: true }),
     redis,
@@ -563,11 +560,6 @@ test("config: an empty variable stops the start with its name, never a value", (
   };
   const config = readLlmConfig(env);
   assert.equal(config.limitAccount, 1000);
-  // Unset per-minute, concurrency and token caps keep the relay's defaults.
-  assert.deepEqual([config.limitPerMinute, config.limitConcurrent, config.maxTokens], [60, 2, 8192]);
-  const tuned = readLlmConfig({ ...env, LLM_LIMIT_PER_MINUTE: "20", LLM_LIMIT_CONCURRENT: "1", LLM_MAX_TOKENS: "4096" });
-  assert.deepEqual([tuned.limitPerMinute, tuned.limitConcurrent, tuned.maxTokens], [20, 1, 4096]);
-  assert.throws(() => readLlmConfig({ ...env, LLM_MAX_TOKENS: "0" }), /LLM_MAX_TOKENS must be a positive integer/);
   assert.equal(config.upstreamUrl, "https://models.example.com/v1");
   assert.throws(() => readLlmConfig({ ...env, LLM_UPSTREAM_KEY: "" }), /^Error: LLM_UPSTREAM_KEY is required$/);
   assert.throws(() => readLlmConfig({ ...env, LLM_LIMIT_DEMO: "lots" }), (e: Error) => e.message.includes("LLM_LIMIT_DEMO") && !e.message.includes("lots"));

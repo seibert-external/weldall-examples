@@ -5,6 +5,8 @@ export interface RedisLike {
   ping(): Promise<unknown>;
 }
 
+export const PER_MINUTE = 60;
+export const CONCURRENT = 2;
 const DAY_TTL = 48 * 3600;
 const MINUTE_TTL = 120;
 
@@ -25,24 +27,24 @@ export async function countRequest(
   redis: RedisLike,
   subject: string,
   now: Date,
-  limits: { minute: number; account: number; demo: number },
+  limits: { account: number; demo: number },
 ): Promise<Limit | null> {
   const iso = now.toISOString();
   const day = iso.slice(0, 10);
-  if ((await count(redis, `llm:min:${iso.slice(0, 16)}:${subject}`, MINUTE_TTL)) > limits.minute) return "minute";
+  if ((await count(redis, `llm:min:${iso.slice(0, 16)}:${subject}`, MINUTE_TTL)) > PER_MINUTE) return "minute";
   if ((await count(redis, `llm:day:${day}:${subject}`, DAY_TTL)) > limits.account) return "account";
   if ((await count(redis, `llm:day:${day}`, DAY_TTL)) > limits.demo) return "demo";
   return null;
 }
 
 /** In-process count of open upstream requests per account; there is one relay container. */
-export function concurrency(max: number) {
+export function concurrency() {
   const active = new Map<string, number>();
   return {
     /** A release function, or null when the account is at its maximum. */
     acquire(subject: string): (() => void) | null {
       const open = active.get(subject) ?? 0;
-      if (open >= max) return null;
+      if (open >= CONCURRENT) return null;
       active.set(subject, open + 1);
       let released = false;
       return () => {

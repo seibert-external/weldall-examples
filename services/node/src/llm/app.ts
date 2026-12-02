@@ -4,12 +4,13 @@ import { initWeldall } from "@weldall/sdk/hono";
 import { Hono } from "hono";
 import { readConfig, required } from "../shared/config.js";
 import { canonicalFetch, type Env } from "../shared/service.js";
-import { concurrency, countRequest, type Limit, type RedisLike } from "./limits.js";
+import { CONCURRENT, concurrency, countRequest, type Limit, PER_MINUTE, type RedisLike } from "./limits.js";
 
 export const MODEL = "weldall-demo";
 const WHISPER = "whisper-large-v3-turbo";
 const SCOPE = "llm-proxy:key";
 const MAX_BODY = 12 * 1024 * 1024;
+const MAX_TOKENS = 8192;
 const KEY_TTL = 24 * 3600;
 /** The OpenAI chat fields an AI SDK openai-compatible client sends; everything else is dropped. */
 const CHAT_FIELDS = [
@@ -23,16 +24,11 @@ export type LlmConfig = ReturnType<typeof readConfig> & {
   upstreamModel: string;
   limitAccount: number;
   limitDemo: number;
-  limitPerMinute: number;
-  limitConcurrent: number;
-  maxTokens: number;
 };
 
 /** Errors name the variable, never its value, so the start log stays clean. */
 export function readLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfig {
-  // Unset or empty takes the fallback; anything else must be a positive integer.
-  const positive = (name: string, fallback?: number) => {
-    if (fallback !== undefined && !env[name]?.trim()) return fallback;
+  const positive = (name: string) => {
     const value = Number(required(env, name));
     if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer`);
     return value;
@@ -46,9 +42,6 @@ export function readLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfig {
     upstreamModel: required(env, "LLM_UPSTREAM_MODEL"),
     limitAccount: positive("LLM_LIMIT_ACCOUNT"),
     limitDemo: positive("LLM_LIMIT_DEMO"),
-    limitPerMinute: positive("LLM_LIMIT_PER_MINUTE", 60),
-    limitConcurrent: positive("LLM_LIMIT_CONCURRENT", 2),
-    maxTokens: positive("LLM_MAX_TOKENS", 8192),
   };
 }
 
@@ -68,8 +61,8 @@ const modelNotFound = () => refuse(404, `Hier gibt es nur das Modell "${MODEL}".
 
 function limited(limit: Limit, config: LlmConfig) {
   const message = {
-    minute: `Höchstens ${config.limitPerMinute} Anfragen pro Minute. Bitte kurz warten.`,
-    concurrent: `Höchstens ${config.limitConcurrent} Anfragen gleichzeitig. Bitte warten, bis eine Antwort fertig ist.`,
+    minute: `Höchstens ${PER_MINUTE} Anfragen pro Minute. Bitte kurz warten.`,
+    concurrent: `Höchstens ${CONCURRENT} Anfragen gleichzeitig. Bitte warten, bis eine Antwort fertig ist.`,
     account: `Das Tageslimit von ${config.limitAccount} Anfragen für dieses Konto ist erreicht. Ab 0 Uhr UTC geht es weiter.`,
     demo: "Das Tageslimit der Demo ist erreicht. Ab 0 Uhr UTC geht es weiter.",
   }[limit];
@@ -136,7 +129,7 @@ export function createApp(
   const connectTimeoutMs = options.connectTimeoutMs ?? 10_000;
   const idleTimeoutMs = options.idleTimeoutMs ?? 120_000;
   const upstreamAuth = { authorization: `Bearer ${config.upstreamKey}` };
-  const slots = concurrency(config.limitConcurrent);
+  const slots = concurrency();
   const weldall = initWeldall(config.issuer, {
     resource: `${config.origin}/launcher/v1/weldall`,
     publicOrigin: config.origin,
@@ -255,7 +248,7 @@ export function createApp(
     let exceeded: Limit | null = release ? null : "concurrent";
     if (release) {
       try {
-        exceeded = await countRequest(redis, subject, now(), { minute: config.limitPerMinute, account: config.limitAccount, demo: config.limitDemo });
+        exceeded = await countRequest(redis, subject, now(), { account: config.limitAccount, demo: config.limitDemo });
       } catch {
         release();
         return done(unavailable());
@@ -316,7 +309,7 @@ export function createApp(
       const forwarded: Record<string, unknown> = {};
       for (const field of CHAT_FIELDS) if (field in body) forwarded[field] = body[field];
       forwarded.model = config.upstreamModel;
-      forwarded.max_tokens = typeof given === "number" && given > 0 ? Math.min(given, config.maxTokens) : config.maxTokens;
+      forwarded.max_tokens = typeof given === "number" && given > 0 ? Math.min(given, MAX_TOKENS) : MAX_TOKENS;
       return { body: new TextEncoder().encode(JSON.stringify(forwarded)), type: "application/json" };
     }),
   );

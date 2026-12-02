@@ -3,11 +3,10 @@
 import { fileURLToPath } from "node:url";
 import { generateSecrets } from "../scripts/generate-env.mjs";
 
-// Dex is not part of the trial stack.
-const UNUSED = new Set(["DEX_CLIENT_SECRET"]);
-
 export function generateTrialSecrets() {
-  return Object.fromEntries(Object.entries(generateSecrets()).filter(([name]) => !UNUSED.has(name)));
+  // Dex is not part of the trial stack.
+  const { DEX_CLIENT_SECRET, ...secrets } = generateSecrets();
+  return secrets;
 }
 
 // Single-quoted env lines; no generated value contains a quote or a newline.

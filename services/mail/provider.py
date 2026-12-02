@@ -37,7 +37,8 @@ MODEL_GROUP = {
 
 
 def parse_members(value: str) -> frozenset[str]:
-    return frozenset(m.strip().lower() for m in value.split(",") if m.strip())
+    # Commas or whitespace, like Weldall's list of allowed email domains.
+    return frozenset(m.lower() for m in re.split(r"[\s,]+", value) if m)
 
 
 def provider_router(
