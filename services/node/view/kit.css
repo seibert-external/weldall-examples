@@ -49,12 +49,12 @@ h1, h2, h3, p { margin: 0; }
 /* --- Frame ------------------------------------------------------------------- */
 .bar { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
 .bar .brand { width: 18px; height: 18px; }
-.bar-name { font-weight: 650; font-size: 13px; letter-spacing: .01em; }
-.bar-title { font-size: 13px; color: var(--fg-2); }
+.bar-name { flex: none; font-weight: 650; font-size: 13px; letter-spacing: .01em; }
+.bar-title { font-size: 13px; color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar-title::before { content: "/"; margin-right: 10px; color: var(--line-2); }
 .bar-spacer { flex: 1; }
-.bar-tag { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-3); }
-.bar-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg-2); cursor: pointer; }
+.bar-tag { flex: none; white-space: nowrap; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-3); }
+.bar-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg-2); cursor: pointer; }
 .bar-btn:hover { background: var(--bg-2); color: var(--fg); }
 .shell-note { padding: 20px; color: var(--fg-2); }
 
