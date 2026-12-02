@@ -102,12 +102,13 @@ npx github:seibert-external/weldall-app-devhost --target http://localhost:4101/d
    `.env.example`, generate a scratch file in another checkout and copy over only the variables it lacks.
    Compose stops with `Required` on any that are missing.
 2. Set `WELDALL_ISSUER`, `CONTRACTS_ORIGIN`, `CRM_ORIGIN`, `TICKETS_ORIGIN`, `WIKI_ORIGIN`,
-   `MAIL_ORIGIN` and `PRAXIS_ORIGIN` to seven distinct HTTPS origins without a trailing slash.
+   `MAIL_ORIGIN`, `PRAXIS_ORIGIN` and `LLM_ORIGIN` to eight distinct HTTPS origins without a trailing slash.
    `PRAXIS_DEMO_MEMBERS` lists the emails that may read the dental practice (comma-separated;
-   empty: nobody).
+   empty: nobody). The model relay `llm` also needs `LLM_UPSTREAM_KEY` as a runtime variable in
+   Coolify; it never goes into a file in git, and the relay does not start without it.
 3. Deploy `compose.yaml`. In Coolify: build pack *Docker Compose*, compose location `/compose.yaml`,
    domains on `weldall:3000`, `contracts:3001`, `crm:8000`, `tickets:3003`, `wiki:3004`,
-   `mail:8000` and `praxis:3005`. `postgres`, `redis` and `bootstrap` belong to this Compose project; they need neither
+   `mail:8000`, `praxis:3005` and `llm:3006`. `postgres`, `redis` and `bootstrap` belong to this Compose project; they need neither
    a domain nor a separate database resource.
 4. Open `https://<WELDALL_ISSUER>/setup` and register an OIDC provider. The form displays the
    callback URL to register with the provider. Authorization answers `503` until this step is done.

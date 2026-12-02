@@ -1,0 +1,317 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { ReplayStore } from "@weldall/sdk";
+import { initWeldall } from "@weldall/sdk/hono";
+import { Hono } from "hono";
+import { readConfig, required } from "../shared/config.js";
+import { canonicalFetch, type Env } from "../shared/service.js";
+import { CONCURRENT, concurrency, countRequest, type Limit, PER_MINUTE, type RedisLike } from "./limits.js";
+
+export const MODEL = "weldall-demo";
+const WHISPER = "whisper-large-v3-turbo";
+const SCOPE = "llm-proxy:key";
+const MAX_BODY = 12 * 1024 * 1024;
+const MAX_TOKENS = 8192;
+const KEY_TTL = 24 * 3600;
+
+export type LlmConfig = ReturnType<typeof readConfig> & {
+  upstreamUrl: string;
+  upstreamKey: string;
+  upstreamModel: string;
+  limitAccount: number;
+  limitDemo: number;
+};
+
+/** Errors name the variable, never its value, so the start log stays clean. */
+export function readLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfig {
+  const positive = (name: string) => {
+    const value = Number(required(env, name));
+    if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer`);
+    return value;
+  };
+  const upstreamUrl = required(env, "LLM_UPSTREAM_URL").replace(/\/+$/, "");
+  if (!URL.canParse(upstreamUrl)) throw new Error("LLM_UPSTREAM_URL must be a URL");
+  return {
+    ...readConfig("LLM", env),
+    upstreamUrl,
+    upstreamKey: required(env, "LLM_UPSTREAM_KEY"),
+    upstreamModel: required(env, "LLM_UPSTREAM_MODEL"),
+    limitAccount: positive("LLM_LIMIT_ACCOUNT"),
+    limitDemo: positive("LLM_LIMIT_DEMO"),
+  };
+}
+
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+const log = (line: Record<string, unknown>) => console.log(JSON.stringify(line));
+
+/** OpenAI-style error body. */
+const failure = (message: string, type: string, code: string | null) => ({ error: { message, type, code } });
+const refuse = (status: number, message: string, type: string, code: string | null) =>
+  Response.json(failure(message, type, code), { status, headers: { "cache-control": "no-store" } });
+const invalidKey = () => refuse(401, "Der Schlüssel ist unbekannt oder abgelaufen.", "invalid_request_error", "invalid_api_key");
+const unavailable = () => refuse(503, "Der Dienst ist gerade nicht verfügbar.", "service_unavailable", null);
+const upstreamDown = () => refuse(502, "Das Modell ist gerade nicht erreichbar.", "upstream_error", null);
+const badRequest = (message: string) => refuse(400, message, "invalid_request_error", null);
+const modelNotFound = () => refuse(404, `Hier gibt es nur das Modell "${MODEL}".`, "invalid_request_error", "model_not_found");
+
+function limited(limit: Limit, config: LlmConfig) {
+  const message = {
+    minute: `Höchstens ${PER_MINUTE} Anfragen pro Minute. Bitte kurz warten.`,
+    concurrent: `Höchstens ${CONCURRENT} Anfragen gleichzeitig. Bitte warten, bis eine Antwort fertig ist.`,
+    account: `Das Tageslimit von ${config.limitAccount} Anfragen für dieses Konto ist erreicht. Ab 0 Uhr UTC geht es weiter.`,
+    demo: "Das Tageslimit der Demo ist erreicht. Ab 0 Uhr UTC geht es weiter.",
+  }[limit];
+  return refuse(429, message, "rate_limit_error", "rate_limit_exceeded");
+}
+
+/** The body up to MAX_BODY bytes; null when it is larger, without reading the rest. */
+async function readLimited(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return null;
+  if (!request.body) return new Uint8Array();
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks);
+    size += value.length;
+    if (size > MAX_BODY) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+}
+
+/** Token counts from the last usage object in the tail of an answer, if any. */
+function usage(text: string) {
+  const last = (name: string) => [...text.matchAll(new RegExp(`"${name}":\\s*(\\d+)`, "g"))].at(-1)?.[1];
+  const prompt = last("prompt_tokens");
+  const completion = last("completion_tokens");
+  return prompt === undefined ? {} : { prompt_tokens: Number(prompt), completion_tokens: completion === undefined ? undefined : Number(completion) };
+}
+
+type Prepared = { body: Uint8Array<ArrayBuffer>; type: string };
+
+export function createApp(
+  config: LlmConfig,
+  replay: ReplayStore,
+  redis: RedisLike,
+  options: { now?: () => Date; connectTimeoutMs?: number; idleTimeoutMs?: number } = {},
+) {
+  const now = options.now ?? (() => new Date());
+  const connectTimeoutMs = options.connectTimeoutMs ?? 10_000;
+  const idleTimeoutMs = options.idleTimeoutMs ?? 120_000;
+  const upstreamAuth = { authorization: `Bearer ${config.upstreamKey}` };
+  const slots = concurrency();
+  const weldall = initWeldall(config.issuer, {
+    resource: `${config.origin}/launcher/v1/weldall`,
+    publicOrigin: config.origin,
+    clientId: "weldall-cli-at-llm",
+    supportedScopes: [SCOPE],
+    signingKey: config.signingKey,
+    replayStore: replay,
+  });
+  const app = new Hono<Env>();
+  weldall.registerRoutes(app);
+
+  /** The subject a relay key belongs to; null when unknown or expired. Throws when Redis fails. */
+  const subjectOf = async (request: Request) => {
+    const match = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "");
+    return match ? redis.get(`llm:key:${sha256(match[1]!)}`) : null;
+  };
+
+  const upstreamModels = async () => {
+    const response = await fetch(`${config.upstreamUrl}/models`, { headers: upstreamAuth, signal: AbortSignal.timeout(connectTimeoutMs) });
+    if (!response.ok) throw new Error("upstream models unavailable");
+    const body = (await response.json()) as { data?: { id?: unknown }[] };
+    return (body.data ?? []).map((model) => model.id);
+  };
+
+  /** Sends one counted request upstream and streams the answer back unchanged. */
+  async function forward(path: string, prepared: Prepared, acct: string, release: () => void, started: number) {
+    const abort = new AbortController();
+    let timer = setTimeout(() => abort.abort(), connectTimeoutMs);
+    let finished = false;
+    const finish = (status: number, extra: Record<string, unknown> = {}) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      release();
+      log({ event: "llm", acct, status, ms: Date.now() - started, ...extra });
+    };
+    let upstream: Response;
+    try {
+      upstream = await fetch(`${config.upstreamUrl}${path}`, {
+        method: "POST",
+        headers: { ...upstreamAuth, "content-type": prepared.type },
+        body: prepared.body,
+        signal: abort.signal,
+      });
+    } catch {
+      finish(502);
+      return upstreamDown();
+    }
+    clearTimeout(timer);
+    if (!upstream.ok || !upstream.body) {
+      await upstream.body?.cancel().catch(() => {});
+      // The upstream error text is not passed on: it may name the upstream host or model.
+      if ([400, 413, 422].includes(upstream.status)) {
+        finish(400);
+        return badRequest("Das Modell hat die Anfrage abgelehnt.");
+      }
+      finish(502);
+      return upstreamDown();
+    }
+    const type = upstream.headers.get("content-type") ?? "application/json";
+    const reader = upstream.body.getReader();
+    const decoder = new TextDecoder();
+    let tail = "";
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        timer = setTimeout(() => abort.abort(), idleTimeoutMs);
+        try {
+          const chunk = await reader.read();
+          clearTimeout(timer);
+          if (chunk.done) {
+            finish(upstream.status, usage(tail));
+            controller.close();
+            return;
+          }
+          tail = (tail + decoder.decode(chunk.value, { stream: true })).slice(-4096);
+          controller.enqueue(chunk.value);
+        } catch {
+          finish(502, { broken: true });
+          if (!type.startsWith("text/event-stream")) return controller.error(new Error("upstream stream failed"));
+          const event = failure("Das Modell hat die Antwort abgebrochen.", "upstream_error", null);
+          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+          controller.close();
+        }
+      },
+      async cancel() {
+        finish(upstream.status, { cancelled: true });
+        abort.abort();
+        await reader.cancel().catch(() => {});
+      },
+    });
+    return new Response(body, { status: upstream.status, headers: { "content-type": type, "cache-control": "no-store" } });
+  }
+
+  /** Key, size, request and limit checks shared by chat and transcription. */
+  async function relay(request: Request, path: string, prepare: (body: Uint8Array<ArrayBuffer>, type: string) => Promise<Prepared | Response>) {
+    const started = Date.now();
+    let acct: string | undefined;
+    const done = (response: Response) => {
+      log({ event: "llm", ...(acct ? { acct } : {}), status: response.status, ms: Date.now() - started });
+      return response;
+    };
+    let subject: string | null;
+    try {
+      subject = await subjectOf(request);
+    } catch {
+      return done(unavailable());
+    }
+    if (!subject) return done(invalidKey());
+    acct = sha256(subject).slice(0, 8);
+    const body = await readLimited(request);
+    if (!body) return done(refuse(413, "Die Anfrage ist größer als 12 MB.", "invalid_request_error", "request_too_large"));
+    const prepared = await prepare(body, request.headers.get("content-type") ?? "");
+    if (prepared instanceof Response) return done(prepared);
+    const release = slots.acquire(subject);
+    let exceeded: Limit | null = release ? null : "concurrent";
+    if (release) {
+      try {
+        exceeded = await countRequest(redis, subject, now(), { account: config.limitAccount, demo: config.limitDemo });
+      } catch {
+        release();
+        return done(unavailable());
+      }
+    }
+    if (exceeded) {
+      release?.();
+      log({ event: "limit", acct, limit: exceeded });
+      return done(limited(exceeded, config));
+    }
+    return forward(path, prepared, acct, release!, started);
+  }
+
+  app.post("/launcher/v1/weldall/key", weldall.protect({ scopes: [SCOPE] }), async (c) => {
+    const key = `wd_${randomBytes(32).toString("base64url")}`;
+    try {
+      await redis.set(`llm:key:${sha256(key)}`, c.get("weldallAuth").subject, { EX: KEY_TTL });
+    } catch {
+      return unavailable();
+    }
+    c.header("cache-control", "no-store");
+    return c.json({ api_key: key });
+  });
+
+  app.get("/v1/models", async (c) => {
+    try {
+      if (!(await subjectOf(c.req.raw))) return invalidKey();
+    } catch {
+      return unavailable();
+    }
+    const ids = [MODEL];
+    // Without the upstream list the app simply hides the microphone.
+    if ((await upstreamModels().catch((): unknown[] => [])).includes(WHISPER)) ids.push(WHISPER);
+    return c.json({ object: "list", data: ids.map((id) => ({ id, object: "model", owned_by: "weldall-demo" })) });
+  });
+
+  app.post("/v1/chat/completions", (c) =>
+    relay(c.req.raw, "/chat/completions", async (raw) => {
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse(new TextDecoder().decode(raw));
+      } catch {
+        return badRequest("Die Anfrage ist kein gültiges JSON.");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return badRequest("Die Anfrage muss ein JSON-Objekt sein.");
+      if (body.model !== MODEL) return modelNotFound();
+      const given = body.max_completion_tokens ?? body.max_tokens;
+      // One answer per request; n and max_completion_tokens would bypass the token cap.
+      delete body.max_completion_tokens;
+      delete body.n;
+      body.model = config.upstreamModel;
+      body.max_tokens = typeof given === "number" && given > 0 ? Math.min(given, MAX_TOKENS) : MAX_TOKENS;
+      return { body: new TextEncoder().encode(JSON.stringify(body)), type: "application/json" };
+    }),
+  );
+
+  app.post("/v1/audio/transcriptions", (c) =>
+    relay(c.req.raw, "/audio/transcriptions", async (body, type) => {
+      try {
+        if (!(await upstreamModels()).includes(WHISPER)) return refuse(404, "Diktat ist gerade nicht verfügbar.", "invalid_request_error", "model_not_found");
+      } catch {
+        return upstreamDown();
+      }
+      return { body, type };
+    }),
+  );
+
+  // Redis only: an upstream outage must not restart the container.
+  app.get("/health", async (c) => {
+    try {
+      await redis.ping();
+      return c.json({ status: "ok" });
+    } catch {
+      return c.json({ status: "unavailable" }, 503);
+    }
+  });
+  app.get("/health/upstream", async (c) => {
+    try {
+      await upstreamModels();
+      return c.json({ status: "ok" });
+    } catch {
+      return c.json({ status: "unavailable" }, 503);
+    }
+  });
+
+  app.notFound(() => refuse(404, "Nicht gefunden.", "invalid_request_error", "not_found"));
+  // No error details: they could carry the upstream address.
+  app.onError((error) => {
+    log({ event: "error", name: error.name });
+    return refuse(500, "Interner Fehler.", "server_error", null);
+  });
+
+  return { app, fetch: canonicalFetch(config.origin, app) };
+}

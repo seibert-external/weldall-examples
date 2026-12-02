@@ -1,0 +1,443 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, before, test } from "node:test";
+import { createDpopProof, generateEs256KeyPair, inMemory, issueAccessToken } from "@weldall/sdk";
+import { createApp, readLlmConfig } from "../src/llm/app.js";
+
+const ISSUER = "https://weldall.example.com";
+const ORIGIN = "https://llm.weldall.example.com";
+const UPSTREAM_KEY = "sk-upstream-test-key-never-leak";
+const NOW = new Date("2026-12-02T10:05:30Z");
+const DAY = "2026-12-02";
+const MINUTE = "2026-12-02T10:05";
+
+// Every console line written while the relay runs; checked for leaks at the end.
+const logs: string[] = [];
+const original = { log: console.log, error: console.error, warn: console.warn };
+for (const level of ["log", "error", "warn"] as const)
+  console[level] = (...args: unknown[]) => void logs.push(args.map(String).join(" "));
+const bodies: string[] = [];
+
+type Handler = (req: IncomingMessage, res: ServerResponse, body: Buffer) => void;
+let handler: Handler;
+let seen: { path: string; headers: IncomingMessage["headers"]; body: Buffer }[] = [];
+let upstreamUrl = "";
+let upstreamHost = "";
+const upstream = createServer((req, res) => {
+  const chunks: Buffer[] = [];
+  req.on("data", (c: Buffer) => chunks.push(c));
+  req.on("end", () => {
+    const body = Buffer.concat(chunks);
+    seen.push({ path: req.url ?? "", headers: req.headers, body });
+    if (req.url === "/v1/models") return json(res, 200, { object: "list", data: [{ id: "deepseek-v4-flash" }, { id: "whisper-large-v3-turbo" }] });
+    handler(req, res, body);
+  });
+});
+const json = (res: ServerResponse, status: number, body: unknown) => {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+};
+const completion = { id: "c1", object: "chat.completion", choices: [{ message: { role: "assistant", content: "Hallo" } }], usage: { prompt_tokens: 5, completion_tokens: 1 } };
+const SSE = [
+  'data: {"choices":[{"delta":{"content":"Hal"}}]}\n\n',
+  'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n',
+  'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3}}\n\n',
+  "data: [DONE]\n\n",
+];
+const ok: Handler = (_req, res) => json(res, 200, completion);
+
+before(async () => {
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const { port } = upstream.address() as AddressInfo;
+  upstreamHost = `127.0.0.1:${port}`;
+  upstreamUrl = `http://${upstreamHost}/v1`;
+});
+after(() => {
+  upstream.closeAllConnections();
+  upstream.close();
+  Object.assign(console, original);
+});
+
+function fakeRedis() {
+  const values = new Map<string, string>();
+  const ttl = new Map<string, number>();
+  let broken = false;
+  const guard = () => {
+    if (broken) throw new Error("redis down");
+  };
+  return {
+    values,
+    ttl,
+    breakDown: () => void (broken = true),
+    async get(key: string) {
+      guard();
+      return values.get(key) ?? null;
+    },
+    async set(key: string, value: string, options: { EX: number }) {
+      guard();
+      values.set(key, value);
+      ttl.set(key, options.EX);
+      return "OK";
+    },
+    async incr(key: string) {
+      guard();
+      const next = Number(values.get(key) ?? 0) + 1;
+      values.set(key, String(next));
+      return next;
+    },
+    async expire(key: string, seconds: number) {
+      guard();
+      ttl.set(key, seconds);
+      return 1;
+    },
+    async ping() {
+      guard();
+      return "PONG";
+    },
+  };
+}
+
+async function setup(overrides: { upstreamUrl?: string } = {}) {
+  handler = ok;
+  seen = [];
+  const signing = await generateEs256KeyPair();
+  const device = await generateEs256KeyPair();
+  const redis = fakeRedis();
+  const app = createApp(
+    {
+      issuer: ISSUER,
+      origin: ORIGIN,
+      signingKey: { kid: "test", ...signing },
+      upstreamUrl: overrides.upstreamUrl ?? upstreamUrl,
+      upstreamKey: UPSTREAM_KEY,
+      upstreamModel: "deepseek-v4-flash",
+      limitAccount: 1000,
+      limitDemo: 3000,
+    },
+    inMemory({ suppressWarning: true }),
+    redis,
+    { now: () => NOW, connectTimeoutMs: 300, idleTimeoutMs: 300 },
+  );
+  const keyRequest = async (subject = "user-1", token = true) => {
+    const path = "/launcher/v1/weldall/key";
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (token) {
+      const accessToken = await issueAccessToken({
+        issuer: ORIGIN,
+        subject,
+        email: `${subject}@example.com`,
+        resource: `${ORIGIN}/launcher/v1/weldall`,
+        clientId: "weldall-cli-at-llm",
+        scopes: ["llm-proxy:key"],
+        jkt: device.jkt,
+        kid: "test",
+        privateJwk: signing.privateJwk,
+      });
+      headers.authorization = `DPoP ${accessToken}`;
+      headers.dpop = await createDpopProof({ ...device, method: "POST", url: `${ORIGIN}${path}`, accessToken });
+    }
+    return app.fetch(new Request(`http://internal${path}`, { method: "POST", headers, body: "{}" }));
+  };
+  const mintKey = async (subject = "user-1") => ((await (await keyRequest(subject)).json()) as { api_key: string }).api_key;
+  const post = (path: string, key: string, body: BodyInit, type = "application/json") =>
+    app.fetch(new Request(`http://internal${path}`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": type }, body, duplex: "half" } as RequestInit));
+  const chat = (key: string, body: unknown = { model: "weldall-demo", messages: [{ role: "user", content: "Hi" }] }) =>
+    post("/v1/chat/completions", key, typeof body === "string" ? body : JSON.stringify(body));
+  return { app, redis, keyRequest, mintKey, post, chat };
+}
+
+/** Reads a response body and remembers it for the leak check. */
+async function read(response: Response) {
+  const text = await response.text();
+  bodies.push(text);
+  return text;
+}
+const lastSeen = () => JSON.parse(seen.at(-1)!.body.toString());
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+
+test("POST /oauth/token is registered and answers an OAuth error without an assertion", async () => {
+  const { app } = await setup();
+  const response = await app.fetch(new Request("http://internal/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "grant_type=urn:ietf:params:oauth:grant-type:jwt-dpop" }));
+  assert.equal(response.status, 400);
+  assert.ok((JSON.parse(await read(response)) as { error: string }).error);
+});
+
+test("key route: 401 without token; with token a wd_ key whose hash maps to the subject for 24 h", async () => {
+  const { keyRequest, redis } = await setup();
+  assert.equal((await keyRequest("user-1", false)).status, 401);
+  const response = await keyRequest("user-1");
+  assert.equal(response.status, 200);
+  const { api_key } = JSON.parse(await read(response)) as { api_key: string };
+  assert.match(api_key, /^wd_[A-Za-z0-9_-]{43}$/);
+  assert.equal(redis.values.get(`llm:key:${sha(api_key)}`), "user-1");
+  assert.equal(redis.ttl.get(`llm:key:${sha(api_key)}`), 86400);
+  assert.equal([...redis.values.values()].includes(api_key), false);
+  assert.equal([...redis.values.keys()].some((k) => k.includes(api_key)), false);
+});
+
+test("chat: unknown or expired key 401 invalid_api_key, other model 404", async () => {
+  const { chat, mintKey, redis } = await setup();
+  const unknown = await chat("wd_unknown");
+  assert.equal(unknown.status, 401);
+  assert.equal(JSON.parse(await read(unknown)).error.code, "invalid_api_key");
+  const key = await mintKey();
+  redis.values.delete(`llm:key:${sha(key)}`); // what Redis does after 24 h
+  assert.equal((await chat(key)).status, 401);
+  const fresh = await mintKey();
+  const other = await chat(fresh, { model: "gpt-4", messages: [] });
+  assert.equal(other.status, 404);
+  assert.equal(JSON.parse(await read(other)).error.code, "model_not_found");
+  assert.equal(seen.length, 0);
+});
+
+test("chat: model replaced, max_tokens clamped to 8192, upstream key used", async () => {
+  const { chat, mintKey } = await setup();
+  const key = await mintKey();
+  const big = await chat(key, { model: "weldall-demo", messages: [], max_tokens: 100000 });
+  assert.equal(big.status, 200);
+  assert.deepEqual(JSON.parse(await read(big)), completion);
+  assert.equal(lastSeen().max_tokens, 8192);
+  assert.equal(lastSeen().model, "deepseek-v4-flash");
+  assert.equal(seen.at(-1)!.headers.authorization, `Bearer ${UPSTREAM_KEY}`);
+  await read(await chat(key, { model: "weldall-demo", messages: [] }));
+  assert.equal(lastSeen().max_tokens, 8192);
+  await read(await chat(key, { model: "weldall-demo", messages: [], max_tokens: 100 }));
+  assert.equal(lastSeen().max_tokens, 100);
+  await read(await chat(key, { model: "weldall-demo", messages: [], max_completion_tokens: 100000, n: 50 }));
+  assert.equal(lastSeen().max_tokens, 8192);
+  assert.equal(lastSeen().max_completion_tokens, undefined);
+  assert.equal(lastSeen().n, undefined);
+});
+
+test("chat: request 1001 of an account and 3001 overall are refused, others still pass", async () => {
+  const { chat, mintKey, redis } = await setup();
+  const one = await mintKey("user-1");
+  const two = await mintKey("user-2");
+  await read(await chat(one));
+  assert.equal(redis.values.get(`llm:day:${DAY}:user-1`), "1");
+  assert.equal(redis.values.get(`llm:day:${DAY}`), "1");
+  assert.equal(redis.values.get(`llm:min:${MINUTE}:user-1`), "1");
+  assert.equal(redis.ttl.get(`llm:day:${DAY}:user-1`), 172800);
+  assert.equal(redis.ttl.get(`llm:day:${DAY}`), 172800);
+  assert.equal(redis.ttl.get(`llm:min:${MINUTE}:user-1`), 120);
+  redis.values.set(`llm:day:${DAY}:user-1`, "1000");
+  const refused = await chat(one);
+  assert.equal(refused.status, 429);
+  assert.equal(JSON.parse(await read(refused)).error.code, "rate_limit_exceeded");
+  assert.equal((await chat(two)).status, 200);
+  redis.values.set(`llm:day:${DAY}`, "3000");
+  assert.equal((await chat(two)).status, 429);
+  assert.ok(logs.some((l) => l.includes('"event":"limit"')));
+});
+
+test("chat: the 61st request of an account within a minute is refused", async () => {
+  const { chat, mintKey, redis } = await setup();
+  const one = await mintKey("user-1");
+  const two = await mintKey("user-2");
+  redis.values.set(`llm:min:${MINUTE}:user-1`, "60");
+  const refused = await chat(one);
+  assert.equal(refused.status, 429);
+  assert.equal(JSON.parse(await read(refused)).error.code, "rate_limit_exceeded");
+  assert.equal(redis.values.get(`llm:day:${DAY}`), undefined, "refused requests do not use up the demo budget");
+  assert.equal((await chat(two)).status, 200);
+});
+
+test("chat: at most 2 concurrent upstream requests per account, slot freed when the stream ends", async () => {
+  const { chat, mintKey } = await setup();
+  const one = await mintKey("user-1");
+  const two = await mintKey("user-2");
+  const open: ServerResponse[] = [];
+  handler = (_req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(SSE[0]);
+    open.push(res);
+  };
+  const first = await chat(one);
+  const second = await chat(one);
+  assert.equal([first.status, second.status].join(), "200,200");
+  const third = await chat(one);
+  assert.equal(third.status, 429);
+  assert.equal(JSON.parse(await read(third)).error.code, "rate_limit_exceeded");
+  handler = ok;
+  assert.equal((await chat(two)).status, 200, "other accounts are not affected");
+  open[0]!.end(SSE[3]);
+  await read(first);
+  const fourth = await chat(one);
+  assert.equal(fourth.status, 200, "slot freed when the stream ended");
+  await read(fourth);
+  // second is still open: one slot left. A client that hangs up frees its slot too.
+  const fifth = await chat(one);
+  assert.equal(fifth.status, 200);
+  assert.equal((await chat(one)).status, 429);
+  await second.body!.cancel();
+  await new Promise((r) => setTimeout(r, 20));
+  const sixth = await chat(one);
+  assert.equal(sixth.status, 200, "slot freed when the client hung up");
+  await read(sixth);
+  await read(fifth);
+  for (const res of open) res.destroy();
+});
+
+test("chat: Redis down refuses with 503", async () => {
+  const { chat, mintKey, redis } = await setup();
+  const key = await mintKey();
+  redis.breakDown();
+  const response = await chat(key);
+  assert.equal(response.status, 503);
+  await read(response);
+  assert.equal(seen.length, 0);
+});
+
+test("chat: upstream 500, unreachable or silent gives 502 without upstream URL or key", async () => {
+  const { chat, mintKey } = await setup();
+  const key = await mintKey();
+  handler = (_req, res) => json(res, 500, { error: { message: `boom at ${upstreamUrl} with ${UPSTREAM_KEY}` } });
+  const failed = await chat(key);
+  assert.equal(failed.status, 502);
+  const text = await read(failed);
+  assert.equal(JSON.parse(text).error.type, "upstream_error");
+  assert.equal(text.includes(upstreamHost), false);
+  handler = () => {}; // never answers
+  const started = Date.now();
+  const silent = await chat(key);
+  assert.equal(silent.status, 502);
+  assert.ok(Date.now() - started < 2000);
+  await read(silent);
+  const down = await setup({ upstreamUrl: "http://127.0.0.1:1/v1" });
+  const downKey = await down.mintKey();
+  const refused = await down.chat(downKey);
+  assert.equal(refused.status, 502);
+  assert.equal((await read(refused)).includes("127.0.0.1"), false);
+});
+
+test("chat: streamed SSE chunks arrive unchanged and in order; usage is logged without identity", async () => {
+  const { chat, mintKey } = await setup();
+  const key = await mintKey("user-1");
+  handler = (_req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    let i = 0;
+    const next = () => (i < SSE.length - 1 ? (res.write(SSE[i++]), setTimeout(next, 5)) : res.end(SSE[i]));
+    next();
+  };
+  const response = await chat(key, { model: "weldall-demo", messages: [], stream: true });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type")!, /^text\/event-stream/);
+  assert.equal(await read(response), SSE.join(""));
+  await new Promise((r) => setTimeout(r, 10));
+  const line = logs.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((l) => l?.event === "llm").at(-1);
+  assert.equal(line.acct, sha("user-1").slice(0, 8));
+  assert.equal(line.status, 200);
+  assert.equal(line.prompt_tokens, 12);
+  assert.equal(line.completion_tokens, 3);
+  assert.equal(typeof line.ms, "number");
+});
+
+test("chat: a stream that stalls ends with an error event and frees the slot", async () => {
+  const { chat, mintKey } = await setup();
+  const key = await mintKey();
+  const open: ServerResponse[] = [];
+  handler = (_req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(SSE[0]);
+    open.push(res);
+  };
+  const a = await chat(key);
+  const b = await chat(key);
+  const text = await read(a);
+  assert.ok(text.startsWith(SSE[0]!));
+  assert.match(text, /"error"/);
+  await read(b);
+  handler = ok;
+  assert.equal((await chat(key)).status, 200);
+  for (const res of open) res.destroy();
+});
+
+test("chat: body over 12 MB is 413 and never forwarded; invalid JSON 400", async () => {
+  const { chat, post, mintKey } = await setup();
+  const key = await mintKey();
+  const big = await chat(key, JSON.stringify({ model: "weldall-demo", messages: [{ role: "user", content: "x".repeat(13 * 1024 * 1024) }] }));
+  assert.equal(big.status, 413);
+  await read(big);
+  const declared = await post("/v1/chat/completions", key, new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(1024 * 1024)) }));
+  assert.equal(declared.status, 413, "an endless body is cut off, not buffered");
+  await read(declared);
+  const broken = await chat(key, "{not json");
+  assert.equal(broken.status, 400);
+  await read(broken);
+  assert.equal(seen.length, 0);
+});
+
+test("models: weldall-demo plus whisper when the upstream lists it; bearer required", async () => {
+  const { app, mintKey } = await setup();
+  assert.equal((await app.fetch(new Request("http://internal/v1/models"))).status, 401);
+  const key = await mintKey();
+  const response = await app.fetch(new Request("http://internal/v1/models", { headers: { authorization: `Bearer ${key}` } }));
+  const ids = (JSON.parse(await read(response)) as { data: { id: string }[] }).data.map((m) => m.id);
+  assert.deepEqual(ids, ["weldall-demo", "whisper-large-v3-turbo"]);
+});
+
+test("transcriptions: forwarded unchanged with the upstream key and counted", async () => {
+  const { post, mintKey, redis } = await setup();
+  const key = await mintKey();
+  handler = (_req, res) => json(res, 200, { text: "Hallo Weldall" });
+  const form = new FormData();
+  form.set("model", "whisper-large-v3-turbo");
+  form.set("file", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" }), "a.wav");
+  const encoded = new Response(form);
+  const type = encoded.headers.get("content-type")!;
+  const raw = Buffer.from(await encoded.arrayBuffer());
+  const response = await post("/v1/audio/transcriptions", key, raw, type);
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(await read(response)), { text: "Hallo Weldall" });
+  const forwarded = seen.at(-1)!;
+  assert.equal(forwarded.path, "/v1/audio/transcriptions");
+  assert.equal(forwarded.headers["content-type"], type);
+  assert.equal(forwarded.headers.authorization, `Bearer ${UPSTREAM_KEY}`);
+  assert.deepEqual(forwarded.body, raw);
+  assert.equal(redis.values.get(`llm:day:${DAY}:user-1`), "1");
+  assert.equal((await post("/v1/audio/transcriptions", "wd_unknown", raw, type)).status, 401);
+});
+
+test("health: Redis only; upstream health separate; unknown paths 404", async () => {
+  const { app, redis } = await setup();
+  assert.equal((await app.fetch(new Request("http://internal/health"))).status, 200);
+  assert.equal((await app.fetch(new Request("http://internal/health/upstream"))).status, 200);
+  assert.equal((await app.fetch(new Request("http://internal/v1/embeddings", { method: "POST" }))).status, 404);
+  redis.breakDown();
+  assert.equal((await app.fetch(new Request("http://internal/health"))).status, 503);
+  const down = await setup({ upstreamUrl: "http://127.0.0.1:1/v1" });
+  const response = await down.app.fetch(new Request("http://internal/health/upstream"));
+  assert.equal(response.status, 503);
+  assert.equal((await read(response)).includes("127.0.0.1"), false);
+});
+
+test("config: an empty variable stops the start with its name, never a value", () => {
+  const env = {
+    WELDALL_ISSUER: ISSUER,
+    LLM_ORIGIN: ORIGIN,
+    LLM_SIGNING_KID: "k",
+    LLM_SIGNING_PRIVATE_JWK: "{}",
+    LLM_SIGNING_PUBLIC_JWK: "{}",
+    LLM_UPSTREAM_URL: "https://models.example.com/v1",
+    LLM_UPSTREAM_KEY: UPSTREAM_KEY,
+    LLM_UPSTREAM_MODEL: "deepseek-v4-flash",
+    LLM_LIMIT_ACCOUNT: "1000",
+    LLM_LIMIT_DEMO: "3000",
+  };
+  const config = readLlmConfig(env);
+  assert.equal(config.limitAccount, 1000);
+  assert.equal(config.upstreamUrl, "https://models.example.com/v1");
+  assert.throws(() => readLlmConfig({ ...env, LLM_UPSTREAM_KEY: "" }), /^Error: LLM_UPSTREAM_KEY is required$/);
+  assert.throws(() => readLlmConfig({ ...env, LLM_LIMIT_DEMO: "lots" }), (e: Error) => e.message.includes("LLM_LIMIT_DEMO") && !e.message.includes("lots"));
+});
+
+test("no response body or log line contains the upstream key or host", () => {
+  assert.ok(bodies.length > 10 && logs.length > 0);
+  for (const text of [...bodies, ...logs]) {
+    assert.equal(text.includes(UPSTREAM_KEY), false, text);
+    assert.equal(text.includes(upstreamHost), false, text);
+    assert.equal(text.includes("user-1"), false, text);
+  }
+});

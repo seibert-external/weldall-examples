@@ -30,7 +30,7 @@ test("secret generation uses unique keys, safe mode, and refuses overwrite", asy
     const privateKeys = [...content.matchAll(/_PRIVATE_JWK='(.+)'/g)].map((x) =>
       JSON.parse(x[1]),
     );
-    assert.equal(new Set(privateKeys.map((x) => x.d)).size, 7);
+    assert.equal(new Set(privateKeys.map((x) => x.d)).size, 8);
     assert.equal(
       privateKeys.every((x) => x.crv === "P-256"),
       true,
@@ -63,6 +63,9 @@ test("Compose pins Weldall 0.11.0 and drops removed login variables", async () =
   assert.ok(compose.includes("WELDALL_SETUP_TOKEN: ${WELDALL_SETUP_TOKEN:?Required}"));
   assert.ok(compose.includes("WELDALL_CREDENTIAL_ENCRYPTION_KEY: ${WELDALL_CREDENTIAL_ENCRYPTION_KEY:?Required}"));
   assert.ok(compose.includes("WELDALL_CONNECTOR_KEK: ${WELDALL_CONNECTOR_KEK:?Required}"));
+  // The relay may be deployed before its upstream key is set; it refuses to start then.
+  assert.ok(compose.includes("LLM_UPSTREAM_KEY: ${LLM_UPSTREAM_KEY:-}"));
+  assert.ok(compose.includes("LLM_UPSTREAM_URL: ${LLM_UPSTREAM_URL:-}"));
 });
 
 test("Compose validates with generated non-live credentials and no host ports", async () =>

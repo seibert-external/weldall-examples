@@ -180,6 +180,32 @@ services:
       timeout: 5s
       retries: 12
 
+  # Model relay for the mobile app: personal keys, limits, the upstream key stays here.
+  # Upstream URL and key are runtime variables; without them the relay refuses to start.
+  llm:
+    build: *node-build
+    command: [llm]
+    restart: unless-stopped
+    depends_on: *needs-redis
+    environment:
+      WELDALL_ISSUER: ${WELDALL_ISSUER:?Required}
+      LLM_ORIGIN: ${LLM_ORIGIN:?Required}
+      LLM_SIGNING_PRIVATE_JWK: ${LLM_SIGNING_PRIVATE_JWK:?Required}
+      LLM_SIGNING_PUBLIC_JWK: ${LLM_SIGNING_PUBLIC_JWK:?Required}
+      LLM_SIGNING_KID: ${LLM_SIGNING_KID:?Required}
+      LLM_UPSTREAM_URL: ${LLM_UPSTREAM_URL:-}
+      LLM_UPSTREAM_KEY: ${LLM_UPSTREAM_KEY:-}
+      LLM_UPSTREAM_MODEL: ${LLM_UPSTREAM_MODEL:-deepseek-v4-flash}
+      LLM_LIMIT_ACCOUNT: ${LLM_LIMIT_ACCOUNT:-1000}
+      LLM_LIMIT_DEMO: ${LLM_LIMIT_DEMO:-3000}
+      REDIS_URL: *redis-url
+    expose: ["3006"]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3006/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
   # Python resource server; also the Token-authenticated group provider.
   mail:
     build:
