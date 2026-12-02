@@ -16,9 +16,9 @@ PostgreSQL, Redis and the bootstrap job. It differs from the demo in `../compose
   `weldall` with the model `weldall-demo`, key route `https://<p>-llm.<d>/launcher/v1/weldall/key`
   on host `<p>-llm.<d>`. The desktop app sends chats to `https://<p>-llm.<d>/v1/chat/completions`.
 
-Installation from `WELDALL_INSTALL_*` needs a Weldall release that reads them; raise the pinned
-`seibertgroup/weldall` tag (and the source pin in `../compose.yaml`) to it. Weldall 0.12.0 starts
-healthy but leaves `/setup` open.
+Weldall installs from `WELDALL_INSTALL_*` on the first start (0.13.0 and later) and checks the
+issuer through OIDC discovery first; an issuer it cannot discover stops the start. The
+`seibertgroup/weldall` tag and the source pin in `../compose.yaml` move together.
 
 ## Deploy
 
@@ -75,7 +75,8 @@ Build-time: none. All variables are runtime variables.
 
 ## Local check
 
-Build the three images under a local tag, then start the stack with dummy login values:
+Build the three images under a local tag, then start the stack with dummy login values. The issuer
+must answer OIDC discovery, so the check uses Google's; nobody can sign in with the dummy client:
 
 ```sh
 src="$(grep -oE 'https://github.com/seibert-external/weldall.git#[0-9a-f]{40}' compose.yaml)"
@@ -88,14 +89,16 @@ DEMO_IMAGE_TAG=local
 TRIAL_PREFIX=acme
 TRIAL_DOMAIN=weldall.example.com
 WELDALL_INSTALL_ADMIN_EMAIL=admin@acme.example
-WELDALL_INSTALL_OIDC_ISSUER=https://login.invalid.example
+WELDALL_INSTALL_OIDC_ISSUER=https://accounts.google.com
 WELDALL_INSTALL_OIDC_CLIENT_ID=dummy
 WELDALL_INSTALL_OIDC_CLIENT_SECRET=dummy
 WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS=acme.example
 LLM_UPSTREAM_KEY=dummy
 EOF
-docker compose -p weldall-trial --env-file .env.trial -f trial/compose.yaml up -d --pull never --wait
+docker compose -p weldall-trial --env-file .env.trial -f trial/compose.yaml up -d --pull missing --wait
+docker compose -p weldall-trial --env-file .env.trial -f trial/compose.yaml logs weldall | grep environment_completed
 docker compose -p weldall-trial --env-file .env.trial -f trial/compose.yaml down -v && rm .env.trial
 ```
 
-Expected: every service healthy and `bootstrap` exited with code 0.
+Expected: every service healthy, `bootstrap` exited with code 0, and the log line
+`login.installation.environment_completed` (the installation is done and `/setup` is closed).

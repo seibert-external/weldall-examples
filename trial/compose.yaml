@@ -5,7 +5,7 @@
 # Weldall's version must match the server source pinned in ../compose.yaml: the bootstrap
 # image carries that version's database schema.
 x-images:
-  weldall: &weldall-image docker.io/seibertgroup/weldall:0.12.0
+  weldall: &weldall-image docker.io/seibertgroup/weldall:0.13.0
   node: &node-image docker.io/seibertgroup/weldall-examples-node:${DEMO_IMAGE_TAG:?Set a published sha- tag}
   mail: &mail-image docker.io/seibertgroup/weldall-examples-mail:${DEMO_IMAGE_TAG:?Set a published sha- tag}
   bootstrap: &bootstrap-image docker.io/seibertgroup/weldall-examples-bootstrap:${DEMO_IMAGE_TAG:?Set a published sha- tag}
