@@ -1,29 +1,25 @@
 name: Demo images
 
-# Builds the three demo images that trial/compose.yaml runs, so an instance starts without a build:
-#   ghcr.io/seibert-external/weldall-examples-node       services/node/Dockerfile (contracts, crm, tickets, wiki, praxis, llm)
-#   ghcr.io/seibert-external/weldall-examples-mail       services/mail/Dockerfile
-#   ghcr.io/seibert-external/weldall-examples-bootstrap  bootstrap/Dockerfile, with the Weldall source pinned in compose.yaml
-# Pull requests build without pushing. A push to main publishes linux/amd64 (like the server image)
-# under the immutable tag sha-<commit> and the moving tag main. Trials pin sha-<commit>.
+# Builds the three demo images that trial/compose.yaml runs, without pushing, so a Dockerfile change
+# cannot break them unnoticed:
+#   weldall-examples-node       services/node/Dockerfile (contracts, crm, tickets, wiki, praxis, llm)
+#   weldall-examples-mail       services/mail/Dockerfile
+#   weldall-examples-bootstrap  bootstrap/Dockerfile, with the Weldall source pinned in compose.yaml
+# Publishing is the operator's job: it pushes them to its own registry (DEMO_IMAGE_REPOSITORY).
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
-# One group per commit on main, so no queued run is dropped and every sha-<commit> tag exists.
 concurrency:
-  group: images-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -60,57 +56,3 @@ jobs:
           push: false
           provenance: false
 
-  publish:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # GitHub's own registry: the job's token may push, no further credential.
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - image: weldall-examples-node
-            dockerfile: services/node/Dockerfile
-          - image: weldall-examples-mail
-            dockerfile: services/mail/Dockerfile
-          - image: weldall-examples-bootstrap
-            dockerfile: bootstrap/Dockerfile
-    steps:
-      - name: Check out
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      # The bootstrap image reads the server's database schema; it must match the server version.
-      - name: Read the pinned Weldall source
-        id: source
-        run: |
-          source="$(grep -oE 'https://github\.com/seibert-external/weldall\.git#[0-9a-f]{40}' compose.yaml)"
-          test -n "$source"
-          echo "weldall=$source" >> "$GITHUB_OUTPUT"
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Log in to the GitHub container registry
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: ${{ matrix.dockerfile }}
-          build-contexts: weldall-source=${{ steps.source.outputs.weldall }}
-          platforms: linux/amd64
-          push: true
-          provenance: false
-          tags: |
-            ghcr.io/seibert-external/${{ matrix.image }}:sha-${{ github.sha }}
-            ghcr.io/seibert-external/${{ matrix.image }}:main
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.vendor=Seibert

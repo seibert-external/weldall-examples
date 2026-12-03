@@ -149,14 +149,16 @@ Before the demo is open to everyone, publish the privacy notice and retention po
 
 ## Trial instances
 
-[`trial/compose.yaml`](trial/compose.yaml) runs one 14-day trial per company from published images:
+[`trial/compose.yaml`](trial/compose.yaml) runs one 14-day trial per company from prebuilt images:
 the demo company, the company's own login and model access for everyone of its email domain. Setup,
 domains and the full variable list: [trial/README.md](trial/README.md).
 
-The images come from [`.github/workflows/images.yml`](.github/workflows/images.yml): pull requests
-build them, a push to `main` publishes `ghcr.io/seibert-external/weldall-examples-node`, `-mail` and `-bootstrap`
-for linux/amd64 (like the server image) under `sha-<commit>` and `main`. `compose.yaml` keeps building from
-source, so local changes and the live demo never wait for a publish.
+The three demo images `weldall-examples-node`, `-mail` and `-bootstrap` are not published from here.
+The operator builds them from a commit of this repository, pushes them to its own registry under
+`DEMO_IMAGE_REPOSITORY` with the tag `sha-<commit>`, and sets both variables per instance.
+[`.github/workflows/images.yml`](.github/workflows/images.yml) builds them on every pull request, so a
+Dockerfile change cannot break that build unnoticed. `compose.yaml` keeps building from source, so local
+changes and the live demo never wait for an image.
 
 ## Limitations
 

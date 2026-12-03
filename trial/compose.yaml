@@ -1,14 +1,15 @@
 # One 14-day trial instance: the demo company plus the trial company's own login.
-# Everything comes from published images; nothing is built on deploy.
+# Everything comes from prebuilt images; nothing is built on deploy. The operator builds the three
+# demo images from this repository and pushes them to its own registry (DEMO_IMAGE_REPOSITORY).
 # Variables, and which are runtime-only, are listed in trial/README.md.
 #
 # Weldall's version must match the server source pinned in ../compose.yaml: the bootstrap
 # image carries that version's database schema.
 x-images:
   weldall: &weldall-image docker.io/seibertgroup/weldall:0.13.0
-  node: &node-image ghcr.io/seibert-external/weldall-examples-node:${DEMO_IMAGE_TAG:?Set a published sha- tag}
-  mail: &mail-image ghcr.io/seibert-external/weldall-examples-mail:${DEMO_IMAGE_TAG:?Set a published sha- tag}
-  bootstrap: &bootstrap-image ghcr.io/seibert-external/weldall-examples-bootstrap:${DEMO_IMAGE_TAG:?Set a published sha- tag}
+  node: &node-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-node:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}
+  mail: &mail-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-mail:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}
+  bootstrap: &bootstrap-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-bootstrap:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}
 # Flat host names below one domain, because the edge certificate covers one level.
 x-origins:
   weldall: &weldall-origin https://${TRIAL_PREFIX:?Required}.${TRIAL_DOMAIN:?Required}

@@ -4,8 +4,9 @@
 Brakenstedt Antriebstechnik (contracts, crm, tickets, wiki, mail, praxis), the model relay `llm`,
 PostgreSQL, Redis and the bootstrap job. It differs from the demo in `../compose.yaml`:
 
-- Nothing is built on deploy. Weldall comes from `seibertgroup/weldall`, the demo services from the
-  images that `.github/workflows/images.yml` publishes on every push to `main`.
+- Nothing is built on deploy. Weldall comes from `seibertgroup/weldall`, the demo services from
+  the operator's own registry: build the three images from this repository's Dockerfiles (see
+  [Local check](#local-check)) and push them to `<DEMO_IMAGE_REPOSITORY>/weldall-examples-<name>:sha-<commit>`.
 - No Dex and no Caddy. Login is the trial company's OIDC provider, installed from
   `WELDALL_INSTALL_*` on the first start. Coolify routes one domain per service.
 - Every person whose email domain is in `WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS` gets the
@@ -49,7 +50,8 @@ Build-time: none. All variables are runtime variables.
 
 | Variable | Secret | Source | Meaning |
 |---|---|---|---|
-| `DEMO_IMAGE_TAG` | no | provisioning | Published demo image tag `sha-<commit>`: the same commit `trial/compose.yaml` is deployed from, so server and bootstrap schema match |
+| `DEMO_IMAGE_REPOSITORY` | no | provisioning | Registry path that holds `weldall-examples-node`, `-mail` and `-bootstrap`, e.g. `registry.example.com/acme` |
+| `DEMO_IMAGE_TAG` | no | provisioning | Demo image tag `sha-<commit>`: the same commit `trial/compose.yaml` is deployed from, so server and bootstrap schema match |
 | `TRIAL_PREFIX` | no | provisioning | Host prefix of the instance, e.g. the company slug |
 | `TRIAL_DOMAIN` | no | provisioning | Parent domain covered by the edge wildcard certificate |
 | `WELDALL_INSTALL_ADMIN_EMAIL` | no | provisioning | First admin, the person who started the trial |
@@ -80,11 +82,12 @@ must answer OIDC discovery, so the check uses Google's; nobody can sign in with 
 
 ```sh
 src="$(grep -oE 'https://github.com/seibert-external/weldall.git#[0-9a-f]{40}' compose.yaml)"
-docker build -f services/node/Dockerfile -t ghcr.io/seibert-external/weldall-examples-node:local .
-docker build -f services/mail/Dockerfile -t ghcr.io/seibert-external/weldall-examples-mail:local .
-docker build -f bootstrap/Dockerfile --build-context weldall-source="$src" -t ghcr.io/seibert-external/weldall-examples-bootstrap:local .
+docker build -f services/node/Dockerfile -t local/weldall-examples-node:local .
+docker build -f services/mail/Dockerfile -t local/weldall-examples-mail:local .
+docker build -f bootstrap/Dockerfile --build-context weldall-source="$src" -t local/weldall-examples-bootstrap:local .
 (umask 077; node trial/generate-env.mjs > .env.trial)
 cat >> .env.trial <<'EOF'
+DEMO_IMAGE_REPOSITORY=local
 DEMO_IMAGE_TAG=local
 TRIAL_PREFIX=acme
 TRIAL_DOMAIN=weldall.example.com
