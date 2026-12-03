@@ -34,7 +34,10 @@ issuer through OIDC discovery first; an issuer it cannot discover stops the star
    Write them only into the instance's runtime environment. Generate once per instance; the keys
    and passwords must stay unchanged for the instance's lifetime.
 2. Set the variables below. Coolify: build pack *Docker Compose*, compose location
-   `/trial/compose.yaml`, every variable runtime-only (there is no build).
+   `/trial/compose.yaml`, every variable runtime-only (there is no build), and *Escape special
+   characters in labels* off (API: `is_container_label_escape_enabled: false`), so the labels
+   below get `TRIAL_PREFIX` and `TRIAL_DOMAIN`. With escaping on, the instance does not route at
+   all. Deploy a fixed commit of this repository, not the branch head.
 3. Domains, with `<p>` = `TRIAL_PREFIX` and `<d>` = `TRIAL_DOMAIN`:
 
    | Service | Port | Domain |
@@ -42,8 +45,41 @@ issuer through OIDC discovery first; an issuer it cannot discover stops the star
    | `weldall` | 3000 | `https://<p>.<d>` |
    | `llm` | 3006 | `https://<p>-llm.<d>` |
 
+   Coolify domains use `http://` and the port: the edge terminates TLS.
+
 4. Register `https://<p>.<d>/api/auth/callback/00000000-0000-4000-8000-000000000001` (or a
    wildcard covering it) with the OIDC client. The admin signs in at `https://<p>.<d>`.
+
+## Isolation and limits
+
+Instances of different companies share one Coolify worker and its Traefik.
+
+- **Network.** Coolify puts every service on a network of its own per app and connects only its
+  proxy to it; the shared `coolify` network is added only with *Connect to predefined network*,
+  which stays off. No service publishes a host port (`ports:`).
+- **Resources.** Every container has `mem_limit`, `cpus` and `pids_limit`. Idle, an instance uses
+  about 250 MiB. Redis keeps at most 128 MB (`noeviction`: keys and replay proofs are never
+  dropped); the relay caps keys per person and hour, so a full Redis means abuse, and the relay
+  then refuses with 503. Docker cannot cap a volume's size: the PostgreSQL and Redis volumes
+  share the worker's disk, so the worker needs a disk alarm, and a full instance is deleted.
+- **Edge.** Traefik labels on `weldall` and `llm` add routers above the ones Coolify generates
+  (priority 1000 and more), so every answer goes through them:
+  - Security headers: HSTS (one year), `nosniff` and `X-Frame-Options: DENY`, so neighbouring
+    instances cannot frame Weldall's pages; the relay also sends `Referrer-Policy: no-referrer`.
+    Traefik replaces a header the app sets itself, so Weldall keeps its own CSP (the avatar
+    route's sandbox) and referrer policy (`no-referrer` on login and connections); elsewhere the
+    browser default `strict-origin-when-cross-origin` applies.
+  - `/api/auth/*`: 5 requests per second, burst 50. Weldall keeps at most 10,000 open login
+    attempts per instance for 10 minutes; at this rate one source cannot fill them.
+  - `/launcher/v1/weldall/key`: 1 request per second, burst 20.
+  - The limits count per client address from the last `X-Forwarded-For` entry. Traefik trusts
+    that header only from addresses in its `forwardedHeaders.trustedIPs`; without the edge
+    there, all clients of an instance share one budget. That still protects the login, but an
+    attack also blocks real logins while it lasts.
+- **Model budget.** The relay counts tokens from the upstream's `usage` against
+  `LLM_TOKEN_BUDGET` over the instance's lifetime and refuses once it is used up. An answer
+  without usage (the client hung up) counts its request size and `max_tokens`. Requests already
+  running when the budget runs out still finish, so it can overshoot by those.
 
 ## Variables
 
@@ -53,6 +89,7 @@ Build-time: none. All variables are runtime variables.
 |---|---|---|---|
 | `DEMO_IMAGE_REPOSITORY` | no | provisioning | Registry path that holds `weldall-examples-node` and `-bootstrap`, e.g. `registry.example.com/acme` |
 | `DEMO_IMAGE_TAG` | no | provisioning | Image tag `sha-<commit>`: the same commit `trial/compose.yaml` is deployed from, so server and bootstrap schema match |
+| `DEMO_NODE_DIGEST`, `DEMO_BOOTSTRAP_DIGEST` | no | provisioning | `sha256:<hex>` digest of the two images under that tag; Docker pulls by digest, the tag only names it |
 | `TRIAL_PREFIX` | no | provisioning | Host prefix of the instance, e.g. the company slug |
 | `TRIAL_DOMAIN` | no | provisioning | Parent domain covered by the edge wildcard certificate |
 | `WELDALL_INSTALL_ADMIN_EMAIL` | no | provisioning | First admin, the person who started the trial |
@@ -65,6 +102,7 @@ Build-time: none. All variables are runtime variables.
 | `LLM_UPSTREAM_MODEL` | no | default `deepseek-v4-flash` | Upstream model alias |
 | `LLM_LIMIT_ACCOUNT` | no | default `1000` | Requests per person per UTC day |
 | `LLM_LIMIT_DEMO` | no | default `3000` | Requests per instance per UTC day |
+| `LLM_TOKEN_BUDGET` | no | default `8000000` | Tokens the instance may use over its lifetime; keep it below the SeibertGPT quota of `LLM_UPSTREAM_KEY` |
 | `POSTGRES_PASSWORD` | yes | `generate-env.mjs` | Database password |
 | `REDIS_PASSWORD` | yes | `generate-env.mjs` | Redis password |
 | `BETTER_AUTH_SECRET` | yes | `generate-env.mjs` | Session secret |
@@ -77,16 +115,24 @@ Build-time: none. All variables are runtime variables.
 
 ## Local check
 
-Build the two images under a local tag, then start the stack with dummy login values. The issuer
-must answer OIDC discovery, so the check uses Google's; nobody can sign in with the dummy client:
+Build the two images and push them to a throwaway local registry (images are pulled by digest,
+and only a registry gives one), then start the stack with dummy login values. The issuer must
+answer OIDC discovery, so the check uses Google's; nobody can sign in with the dummy client:
 
 ```sh
 src="$(grep -oE 'https://github.com/seibert-external/weldall.git#[0-9a-f]{40}' compose.yaml)"
-docker build -f services/node/Dockerfile -t local/weldall-examples-node:local .
-docker build -f bootstrap/Dockerfile --build-context weldall-source="$src" -t local/weldall-examples-bootstrap:local .
+docker run -d --rm --name trial-registry -p 127.0.0.1:5055:5000 registry:2
+docker build -f services/node/Dockerfile -t localhost:5055/local/weldall-examples-node:local .
+docker build -f bootstrap/Dockerfile --build-context weldall-source="$src" -t localhost:5055/local/weldall-examples-bootstrap:local .
+digest() {
+  docker push -q "localhost:5055/local/weldall-examples-$1:local" >/dev/null
+  docker image inspect -f '{{index .RepoDigests 0}}' "localhost:5055/local/weldall-examples-$1:local" | cut -d@ -f2
+}
 (umask 077; node trial/generate-env.mjs > .env.trial)
+echo "DEMO_NODE_DIGEST=$(digest node)" >> .env.trial
+echo "DEMO_BOOTSTRAP_DIGEST=$(digest bootstrap)" >> .env.trial
 cat >> .env.trial <<'EOF'
-DEMO_IMAGE_REPOSITORY=local
+DEMO_IMAGE_REPOSITORY=localhost:5055/local
 DEMO_IMAGE_TAG=local
 TRIAL_PREFIX=acme
 TRIAL_DOMAIN=weldall.example.com
@@ -101,6 +147,7 @@ docker compose -p weldall-trial --env-file .env.trial -f trial/compose.yaml up -
 docker compose -p weldall-trial --env-file .env.trial -f trial/compose.yaml logs weldall | grep environment_completed
 docker compose -p weldall-trial --env-file .env.trial -f trial/compose.yaml logs bootstrap
 docker compose -p weldall-trial --env-file .env.trial -f trial/compose.yaml down -v && rm .env.trial
+docker stop trial-registry
 ```
 
 Expected: every service healthy, `bootstrap` exited with code 0 and logged

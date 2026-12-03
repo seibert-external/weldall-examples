@@ -93,6 +93,12 @@ function fakeRedis() {
       values.set(key, String(next));
       return next;
     },
+    async incrBy(key: string, increment: number) {
+      guard();
+      const next = Number(values.get(key) ?? 0) + increment;
+      values.set(key, String(next));
+      return next;
+    },
     async ping() {
       guard();
       return "PONG";
@@ -100,7 +106,7 @@ function fakeRedis() {
   };
 }
 
-async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number; report?: boolean } = {}) {
+async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number; report?: boolean; tokenBudget?: number } = {}) {
   handler = ok;
   telegram = telegramOk;
   seen = [];
@@ -117,6 +123,7 @@ async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number; 
       upstreamModel: "deepseek-v4-flash",
       limitAccount: 1000,
       limitDemo: 3000,
+      tokenBudget: overrides.tokenBudget,
       ...(overrides.report === false ? {} : { report: { token: BOT_TOKEN, chat: "4711" } }),
     },
     inMemory({ suppressWarning: true }),
@@ -297,7 +304,7 @@ test("chat: only the OpenAI chat fields reach the upstream", async () => {
   assert.deepEqual(lastSeen().tools, tools);
 });
 
-test("chat: media only as data: URI; any other URL is refused with 400 and never forwarded", async () => {
+test("chat: only known content parts, media only as data: URI; anything else is refused with 400 and never forwarded", async () => {
   const { chat, mintKey } = await setup();
   const key = await mintKey();
   const ask = (part: unknown) =>
@@ -319,13 +326,22 @@ test("chat: media only as data: URI; any other URL is refused with 400 and never
     { image_url: "http://10.0.0.1/a.png" },
     { type: "input_image", image_url: "https://example.com/a.png" },
     { type: "image_url", image_url: { url: "https://example.com/a.png" }, uuid: "u1" },
+    { type: "text", text: "Hi", image_url: { url: "data:image/png;base64,AAAA" } },
+    { type: "text", text: "Hi", video_url: { url: "https://example.com/a.mp4" } },
+    { type: "video_url", video_url: { url: "data:video/mp4;base64,AAAA" } },
+    { type: "file", file: { file_id: "file-123" } },
+    { type: "file", file: { file_data: "data:application/pdf;base64,AAAA", file_id: "file-123" } },
+    { type: "file", file: { file_data: "https://example.com/a.pdf" } },
+    { type: "toString" },
+    { type: "text" },
+    null,
   ];
   for (const part of refused) {
     const response = await ask(part);
     assert.equal(response.status, 400, JSON.stringify(part));
     const error = JSON.parse(await read(response)).error;
     assert.equal(error.type, "invalid_request_error");
-    assert.equal(error.code, "invalid_image_url");
+    assert.equal(error.code, "invalid_content");
   }
   const object = await chat(key, { model: "weldall-demo", messages: [{ role: "user", content: { type: "image_url", image_url: { url: "http://10.0.0.1/" } } }] });
   assert.equal(object.status, 400);
@@ -335,6 +351,14 @@ test("chat: media only as data: URI; any other URL is refused with 400 and never
   assert.equal(allowed.status, 200);
   await read(allowed);
   assert.equal(lastSeen().messages[1].content[1].image_url.url, "data:image/jpeg;base64,/9j/4AAQ");
+  for (const part of [
+    { type: "file", file: { filename: "q3.pdf", file_data: "data:application/pdf;base64,cGRm" } },
+    { type: "input_audio", input_audio: { data: "AAAA", format: "wav" } },
+  ]) {
+    const response = await ask(part);
+    assert.equal(response.status, 200, JSON.stringify(part));
+    await read(response);
+  }
 });
 
 test("chat: request 1001 of an account and 3001 overall are refused, others still pass", async () => {
@@ -480,10 +504,10 @@ test("chat: a stream that stalls ends with an error event and frees the slot", a
   for (const res of open) res.destroy();
 });
 
-test("chat: body over 12 MB is 413 and never forwarded; invalid JSON 400", async () => {
+test("chat: body over 8 MB is 413 and never forwarded; invalid JSON 400", async () => {
   const { chat, post, mintKey } = await setup();
   const key = await mintKey();
-  const big = await chat(key, JSON.stringify({ model: "weldall-demo", messages: [{ role: "user", content: "x".repeat(13 * 1024 * 1024) }] }));
+  const big = await chat(key, JSON.stringify({ model: "weldall-demo", messages: [{ role: "user", content: "x".repeat(9 * 1024 * 1024) }] }));
   assert.equal(big.status, 413);
   await read(big);
   const declared = await post("/v1/chat/completions", key, new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(1024 * 1024)) }));
@@ -527,6 +551,83 @@ test("transcriptions: forwarded unchanged with the upstream key and counted", as
   assert.equal((await post("/v1/audio/transcriptions", "wd_unknown", raw, type)).status, 401);
 });
 
+test("transcriptions: only the whisper model and the OpenAI form fields; others never forwarded", async () => {
+  const { post, mintKey } = await setup();
+  const key = await mintKey();
+  const form = async (fields: Record<string, string>) => {
+    const data = new FormData();
+    for (const [name, value] of Object.entries(fields)) data.set(name, value);
+    data.set("file", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" }), "a.wav");
+    const encoded = new Response(data);
+    return post("/v1/audio/transcriptions", key, Buffer.from(await encoded.arrayBuffer()), encoded.headers.get("content-type")!);
+  };
+  const other = await form({ model: "gpt-4o-transcribe" });
+  assert.equal(other.status, 404);
+  assert.equal(JSON.parse(await read(other)).error.code, "model_not_found");
+  const extra = await form({ model: "whisper-large-v3-turbo", chunking_strategy: "auto" });
+  assert.equal(extra.status, 400);
+  await read(extra);
+  const missing = await post("/v1/audio/transcriptions", key, "model=whisper-large-v3-turbo", "application/x-www-form-urlencoded");
+  assert.equal(missing.status, 400);
+  await read(missing);
+  assert.equal(seen.filter((s) => s.path === "/v1/audio/transcriptions").length, 0);
+  handler = (_req, res) => json(res, 200, { text: "ok" });
+  const allowed = await form({ model: "whisper-large-v3-turbo", language: "de", response_format: "json" });
+  assert.equal(allowed.status, 200);
+  await read(allowed);
+});
+
+test("token budget: usage of JSON and streamed answers adds up; at the budget requests are refused", async () => {
+  const { chat, mintKey, redis } = await setup({ tokenBudget: 100 });
+  const key = await mintKey();
+  await read(await chat(key));
+  assert.equal(redis.values.get("llm:tokens"), "6", "5 prompt + 1 completion");
+  handler = (_req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(SSE.join(""));
+  };
+  await read(await chat(key, { model: "weldall-demo", messages: [], stream: true }));
+  assert.deepEqual(lastSeen().stream_options, { include_usage: true }, "a stream always asks for usage");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(redis.values.get("llm:tokens"), "21");
+  redis.values.set("llm:tokens", "100");
+  const refused = await chat(key);
+  assert.equal(refused.status, 429);
+  assert.equal(JSON.parse(await read(refused)).error.code, "rate_limit_exceeded");
+  assert.equal(redis.values.get(`llm:day:${DAY}`), "2", "a refused request does not count");
+});
+
+test("token budget: an answer without usage is charged its prompt bytes and max_tokens; usage text from the model does not count", async () => {
+  const { chat, mintKey, redis } = await setup({ tokenBudget: 1_000_000 });
+  const key = await mintKey();
+  handler = (_req, res) => json(res, 200, { id: "c1", choices: [{ message: { role: "assistant", content: "kein usage" } }] });
+  const body = JSON.stringify({ model: "weldall-demo", messages: [], max_tokens: 100 });
+  await read(await chat(key, body));
+  assert.equal(redis.values.get("llm:tokens"), String(Math.ceil(body.length / 4) + 100));
+  redis.values.delete("llm:tokens");
+  handler = (_req, res) =>
+    json(res, 200, { id: "c1", choices: [{ message: { role: "assistant", content: 'x "prompt_tokens": 1, "completion_tokens": 1' } }], usage: { prompt_tokens: 50, completion_tokens: 7 } });
+  await read(await chat(key));
+  assert.equal(redis.values.get("llm:tokens"), "57");
+  redis.values.delete("llm:tokens");
+  // The usage object first, the model's text last: escaped quotes are no usage.
+  handler = (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(`{"usage":{"prompt_tokens":50,"completion_tokens":7},"choices":[{"message":{"content":"x \\"prompt_tokens\\": 1"}}]}`);
+  };
+  await read(await chat(key));
+  assert.equal(redis.values.get("llm:tokens"), "57");
+});
+
+test("token budget: without LLM_TOKEN_BUDGET there is none", async () => {
+  const { chat, mintKey, redis } = await setup();
+  const key = await mintKey();
+  redis.values.set("llm:tokens", String(10 ** 12));
+  const response = await chat(key);
+  assert.equal(response.status, 200);
+  await read(response);
+});
+
 test("transcriptions: slow upstream headers use the idle timeout; chat keeps the short one", async () => {
   const { post, mintKey } = await setup({ idleTimeoutMs: 2000 });
   const key = await mintKey();
@@ -539,6 +640,25 @@ test("transcriptions: slow upstream headers use the idle timeout; chat keeps the
   handler = slow;
   const chat = await post("/v1/chat/completions", key, Buffer.from(JSON.stringify({ model: "weldall-demo", messages: [] })), "application/json");
   assert.equal(chat.status, 502);
+});
+
+test("upstream model list: fetched once per minute for every route, also when it fails", async () => {
+  const { app, mintKey } = await setup();
+  const key = await mintKey();
+  for (let i = 0; i < 5; i++) await read(await app.fetch(new Request("http://internal/health/upstream")));
+  await read(await app.fetch(new Request("http://internal/v1/models", { headers: { authorization: `Bearer ${key}` } })));
+  assert.equal(seen.filter((s) => s.path === "/v1/models").length, 1);
+  const down = await setup({ upstreamUrl: "http://127.0.0.1:1/v1" });
+  for (let i = 0; i < 3; i++) assert.equal((await down.app.fetch(new Request("http://internal/health/upstream"))).status, 503);
+});
+
+test("key route: at most 20 keys per person and hour", async () => {
+  const { keyRequest } = await setup();
+  for (let i = 0; i < 20; i++) assert.equal((await keyRequest("user-1")).status, 200);
+  const refused = await keyRequest("user-1");
+  assert.equal(refused.status, 429);
+  assert.equal(JSON.parse(await read(refused)).error.code, "rate_limit_exceeded");
+  assert.equal((await keyRequest("user-2")).status, 200);
 });
 
 test("health: Redis only; upstream health separate; unknown paths 404", async () => {
@@ -652,6 +772,9 @@ test("config: an empty variable stops the start with its name, never a value", (
   assert.throws(() => readLlmConfig({ ...env, LLM_UPSTREAM_KEY: "" }), /^Error: LLM_UPSTREAM_KEY is required$/);
   assert.throws(() => readLlmConfig({ ...env, LLM_LIMIT_DEMO: "lots" }), (e: Error) => e.message.includes("LLM_LIMIT_DEMO") && !e.message.includes("lots"));
   assert.equal(config.report, undefined);
+  assert.equal(config.tokenBudget, undefined);
+  assert.equal(readLlmConfig({ ...env, LLM_TOKEN_BUDGET: "8000000" }).tokenBudget, 8_000_000);
+  assert.throws(() => readLlmConfig({ ...env, LLM_TOKEN_BUDGET: "0" }), /LLM_TOKEN_BUDGET/);
   assert.deepEqual(readLlmConfig({ ...env, LLM_REPORT_TELEGRAM_TOKEN: BOT_TOKEN, LLM_REPORT_TELEGRAM_CHAT: "4711" }).report, { token: BOT_TOKEN, chat: "4711" });
   assert.throws(() => readLlmConfig({ ...env, LLM_REPORT_TELEGRAM_TOKEN: BOT_TOKEN }), (e: Error) => e.message.includes("LLM_REPORT_TELEGRAM_CHAT") && !e.message.includes(BOT_TOKEN));
   assert.throws(() => readLlmConfig({ ...env, LLM_REPORT_TELEGRAM_CHAT: "4711" }), /LLM_REPORT_TELEGRAM_TOKEN/);

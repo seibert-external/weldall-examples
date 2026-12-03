@@ -246,7 +246,11 @@ test("trial compose: server matches the pinned source and every variable is docu
   const readme = await readFile(new URL("../trial/README.md", import.meta.url), "utf8");
   // The bootstrap image carries the schema of the server source pinned in compose.yaml.
   const pinned = /Pinned to Weldall (\d+\.\d+\.\d+)/.exec(demo)[1];
-  assert.match(trial, new RegExp(`seibertgroup/weldall:${pinned.replaceAll(".", "\\.")}$`, "m"));
+  assert.match(trial, new RegExp(`seibertgroup/weldall:${pinned.replaceAll(".", "\\.")}@sha256:[0-9a-f]{64}$`, "m"));
+  // Every image by digest: a moved tag cannot reach a running or new instance.
+  const images = [...trial.matchAll(/(?:^\s+image: |&[a-z]+-image )([^*\s].*)$/gm)].map((x) => x[1]);
+  assert.equal(images.length, 5);
+  for (const image of images) assert.match(image, /@(sha256:[0-9a-f]{64}|\$\{DEMO_[A-Z]+_DIGEST:\?[^}]+\})$/, image);
   assert.equal(/^\s+build:/m.test(trial), false);
   assert.equal(/dex|caddy/i.test(trial.replace(/^\s*#.*$/gm, "")), false);
   // No demo company: Weldall, the relay and what they need.

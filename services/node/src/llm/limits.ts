@@ -2,16 +2,20 @@ export interface RedisLike {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, options: { EX: number; NX?: true }): Promise<unknown>;
   incr(key: string): Promise<number>;
+  incrBy(key: string, increment: number): Promise<number>;
   ping(): Promise<unknown>;
 }
 
 export const PER_MINUTE = 60;
 export const CONCURRENT = 2;
 export const REPORTS_PER_DAY = 20;
+export const KEYS_PER_HOUR = 20;
+/** Tokens used over the instance's lifetime, against LLM_TOKEN_BUDGET. */
+export const TOKENS = "llm:tokens";
 const DAY_TTL = 48 * 3600;
 const MINUTE_TTL = 120;
 
-export type Limit = "minute" | "account" | "demo" | "concurrent";
+export type Limit = "minute" | "account" | "demo" | "concurrent" | "budget";
 
 /** SET NX EX first, so no counter exists without an expiry; INCR keeps it. */
 async function count(redis: RedisLike, key: string, ttl: number) {
@@ -28,10 +32,11 @@ export async function countRequest(
   redis: RedisLike,
   subject: string,
   now: Date,
-  limits: { account: number; demo: number },
+  limits: { account: number; demo: number; tokenBudget?: number },
 ): Promise<Limit | null> {
   const iso = now.toISOString();
   const day = iso.slice(0, 10);
+  if (limits.tokenBudget && Number((await redis.get(TOKENS)) ?? 0) >= limits.tokenBudget) return "budget";
   if ((await count(redis, `llm:min:${iso.slice(0, 16)}:${subject}`, MINUTE_TTL)) > PER_MINUTE) return "minute";
   if ((await count(redis, `llm:day:${day}:${subject}`, DAY_TTL)) > limits.account) return "account";
   if ((await count(redis, `llm:day:${day}`, DAY_TTL)) > limits.demo) return "demo";
@@ -62,4 +67,9 @@ export function concurrency() {
 /** Counts one report of an account; true when it is over the day's limit. Throws when Redis fails. */
 export async function countReport(redis: RedisLike, subject: string, now: Date): Promise<boolean> {
   return (await count(redis, `llm:report:${now.toISOString().slice(0, 10)}:${subject}`, DAY_TTL)) > REPORTS_PER_DAY;
+}
+
+/** Counts one key issued to an account; true when it is over the hour's limit. Throws when Redis fails. */
+export async function countKey(redis: RedisLike, subject: string, now: Date): Promise<boolean> {
+  return (await count(redis, `llm:keys:${now.toISOString().slice(0, 13)}:${subject}`, 2 * 3600)) > KEYS_PER_HOUR;
 }
