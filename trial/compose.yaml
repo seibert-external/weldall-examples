@@ -92,6 +92,7 @@ services:
       retries: 12
 
   # Model relay: personal 24-hour keys and request limits; the SeibertGPT key stays here.
+  # Also Weldall's group directory for the company's domains.
   llm:
     image: *node-image
     command: [llm]
@@ -110,6 +111,9 @@ services:
       LLM_UPSTREAM_MODEL: ${LLM_UPSTREAM_MODEL:-deepseek-v4-flash}
       LLM_LIMIT_ACCOUNT: ${LLM_LIMIT_ACCOUNT:-1000}
       LLM_LIMIT_DEMO: ${LLM_LIMIT_DEMO:-3000}
+      # Group directory for Weldall: every address of the company's domains gets login and models.
+      LLM_DIRECTORY_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
+      LLM_DIRECTORY_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}
       REDIS_URL: redis://:${REDIS_PASSWORD:?Required}@redis:6379/0
     expose: ["3006"]
     healthcheck:
@@ -118,8 +122,9 @@ services:
       timeout: 5s
       retries: 12
 
-  # Registers the relay in Weldall and, once, gives the installed admin model access and the
-  # desktop app its default client policy (provider weldall, model weldall-demo, key route on llm).
+  # Registers the relay in Weldall and, once, its directory with the group `company` (weldall:login,
+  # llm-proxy:key) and the desktop app's default client policy (provider weldall, model weldall-demo,
+  # key route on llm).
   bootstrap:
     image: *bootstrap-image
     command: [node, bootstrap/run.mjs, trial]
@@ -133,6 +138,8 @@ services:
       POSTGRES_URL: *database-url
       WELDALL_ISSUER: *weldall-origin
       LLM_ORIGIN: *llm-origin
+      DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
+      WELDALL_CREDENTIAL_ENCRYPTION_KEY: ${WELDALL_CREDENTIAL_ENCRYPTION_KEY:?Required}
 
 volumes:
   postgres-data:

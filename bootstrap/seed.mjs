@@ -131,36 +131,12 @@ export async function seedDemo(db, env) {
   return db.$transaction(async (tx) => {
     await lockConfiguration(tx);
     for (const service of services) await seedResource(tx, service);
-    assertOwned(
-      await tx.groupProvider.findUnique({ where: { key: "demo-readers" } }),
-      "demo-readers",
-    );
-    const existingProvider = await tx.groupProvider.findUnique({
-      where: { id: providerId },
-    });
-    assertOwned(existingProvider, providerId);
-    if (existingProvider && existingProvider.key !== "demo-readers")
-      throw new Error("Demo provider ID conflict");
-    await tx.groupProvider.upsert({
-      where: { id: providerId },
-      create: {
-        id: providerId,
-        key: "demo-readers",
-        name: "Public demo readers",
-        adapterType: "management-api-v1",
-        baseUrl: providerOrigin,
-        enabled: true,
-        ...credential,
-        createdBy: actor,
-        updatedBy: actor,
-      },
-      update: {
-        baseUrl: providerOrigin,
-        enabled: true,
-        ...credential,
-        version: { increment: 1 },
-        updatedBy: actor,
-      },
+    await upsertProvider(tx, {
+      id: providerId,
+      key: "demo-readers",
+      name: "Public demo readers",
+      baseUrl: providerOrigin,
+      credential,
     });
     for (const group of DEMO_GROUPS) {
       const ids = [];
@@ -178,7 +154,7 @@ async function lockConfiguration(tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(49350617)`;
 }
 
-/** One resource with its single scope and request prefix; returns the scope. */
+/** One resource with its single scope and request prefix. */
 async function seedResource(tx, service) {
   assertOwned(
     await tx.scope.findUnique({ where: { key: service.scope } }),
@@ -275,44 +251,63 @@ async function seedResource(tx, service) {
       create: { resourceId: resource.id, nextRefreshAt: new Date(0) },
       update: { nextRefreshAt: new Date(0) },
     });
-  return scope;
 }
 
+/** The group directory Weldall asks for memberships; refuses to take over a foreign one. */
+async function upsertProvider(tx, { id, key, name, baseUrl, credential }) {
+  assertOwned(await tx.groupProvider.findUnique({ where: { key } }), key);
+  const existing = await tx.groupProvider.findUnique({ where: { id } });
+  assertOwned(existing, id);
+  if (existing && existing.key !== key) throw new Error("Group provider ID conflict");
+  await tx.groupProvider.upsert({
+    where: { id },
+    create: {
+      id,
+      key,
+      name,
+      adapterType: "management-api-v1",
+      baseUrl,
+      enabled: true,
+      ...credential,
+      createdBy: actor,
+      updatedBy: actor,
+    },
+    update: {
+      baseUrl,
+      enabled: true,
+      ...credential,
+      version: { increment: 1 },
+      updatedBy: actor,
+    },
+  });
+}
+
+// Trial instances: the relay's directory puts every address of the company's domains in this group.
+export const TRIAL_GROUP = { id: "company", scopes: ["weldall:login", "llm-proxy:key"] };
+
 /**
- * Trial instances: no demo company and no group directory. Registers the model relay and,
- * once, the defaults: the client policy and model access for the admin Weldall installed
- * from WELDALL_INSTALL_*. The admin grants colleagues weldall:login and llm-proxy:key in
- * the admin UI; the login provider admits only the company's domains.
+ * Trial instances: no demo company. Registers the model relay on every run and, once, the defaults:
+ * the relay as group directory, its group `company` with login and model access, and the client
+ * policy. Weldall signs in only verified addresses of WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS;
+ * the directory serves the same domains.
  */
 export async function seedTrial(db, env) {
   const relay = relayService(env);
   if (origin(env.WELDALL_ISSUER) === relay.origin)
     throw new Error("Weldall and the model relay require distinct public origins");
+  const providerId = "weldall-trial-company";
+  const credential = encryptProviderToken(providerId, env.DEMO_GROUP_PROVIDER_TOKEN, env.WELDALL_CREDENTIAL_ENCRYPTION_KEY);
   return db.$transaction(async (tx) => {
     await lockConfiguration(tx);
-    const scope = await seedResource(tx, relay);
+    await seedResource(tx, relay);
     // Defaults are written once, together: Weldall creates the row on its first start with no
-    // policy. A policy or grant the admin changed since (admin UI, IaC) stays.
+    // policy. A policy, directory or group the admin changed since (admin UI, IaC) stays.
     const settings = await tx.cliSettings.findUniqueOrThrow({ where: { id: "default" } });
     if (settings.policy !== null) return;
-    const installation = await tx.loginInstallation.findUnique({
-      where: { id: "default" },
-      include: { completedAdminUser: true },
-    });
-    if (installation?.state !== "COMPLETED" || !installation.completedAdminUser)
-      throw new Error("Weldall is not installed yet; set WELDALL_INSTALL_*");
-    const assignment = await tx.emailScopeAssignment.findUniqueOrThrow({
-      where: { normalizedEmail: installation.completedAdminUser.email },
-    });
-    await tx.emailScopeGrant.upsert({
-      where: { assignmentId_scopeId: { assignmentId: assignment.id, scopeId: scope.id } },
-      create: { assignmentId: assignment.id, scopeId: scope.id, createdBy: actor },
-      update: {},
-    });
-    await tx.emailScopeAssignment.update({
-      where: { id: assignment.id },
-      data: { version: { increment: 1 }, updatedBy: actor },
-    });
+    await upsertProvider(tx, { id: providerId, key: "company", name: "Trial company", baseUrl: relay.origin, credential });
+    const ids = [];
+    for (const key of TRIAL_GROUP.scopes) ids.push((await tx.scope.findUniqueOrThrow({ where: { key } })).id);
+    await assignGroup(tx, providerId, TRIAL_GROUP.id, ids);
     await tx.cliSettings.update({
       where: { id: "default" },
       data: { policy: trialClientPolicy(env), version: { increment: 1 }, updatedBy: actor },

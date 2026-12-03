@@ -158,35 +158,37 @@ try {
     await db.emailScopeGrant.count({ where: { assignmentId: owner.id } }),
     2,
   );
-  // Trials: the relay on every run; once, the installed admin's model access and the client policy.
+  // Trials: the relay on every run; once, its directory with the group `company` and the client policy.
   await db.downstreamResource.update({ where: { key: "crm" }, data: { createdBy: "weldall-demo-bootstrap" } });
-  const trialEnv = { WELDALL_ISSUER: env.WELDALL_ISSUER, LLM_ORIGIN: env.LLM_ORIGIN };
+  const trialEnv = {
+    WELDALL_ISSUER: env.WELDALL_ISSUER,
+    LLM_ORIGIN: env.LLM_ORIGIN,
+    DEMO_GROUP_PROVIDER_TOKEN: randomBytes(32).toString("hex"),
+    WELDALL_CREDENTIAL_ENCRYPTION_KEY: env.WELDALL_CREDENTIAL_ENCRYPTION_KEY,
+  };
   // Weldall creates the settings row on its first start; the seed never creates it.
   await assert.rejects(seedTrial(db, trialEnv));
   assert.equal(await db.cliSettings.count(), 0);
   await db.cliSettings.create({ data: { id: "default", logoUrl: "", createdBy: "upstream", updatedBy: "upstream" } });
-  await assert.rejects(seedTrial(db, trialEnv), /not installed/);
-  const ownerUser = await db.user.create({ data: { id: "owner", name: "owner", email: "owner@example.com", emailVerified: true } });
-  await db.loginInstallation.create({ data: { id: "default", state: "COMPLETED", completedAdminUserId: ownerUser.id, completedAt: new Date() } });
-  const ownerVersion = (await db.emailScopeAssignment.findUniqueOrThrow({ where: { id: owner.id } })).version;
   await seedDemo(db, env);
   assert.equal((await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } })).policy, null, "the demo never writes a policy");
-  const ownerScopes = async () => (await db.emailScopeGrant.findMany({ where: { assignmentId: owner.id }, include: { scope: true } }))
-    .map((x) => x.scope.key).sort();
   await seedTrial(db, trialEnv);
   const seeded = await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } });
   assert.equal(seeded.policy.models.provider, "weldall");
   assert.equal(seeded.policy.modelKey.url, `${env.LLM_ORIGIN}/launcher/v1/weldall/key`);
   assert.equal(seeded.version, 2);
-  assert.deepEqual(await ownerScopes(), ["llm-proxy:key", "weldall:administer", "weldall:login"]);
-  assert.equal((await db.emailScopeAssignment.findUniqueOrThrow({ where: { id: owner.id } })).version, ownerVersion + 1);
-  // The admin takes back the own model access and sets another policy: both stay.
-  await db.emailScopeGrant.deleteMany({ where: { assignmentId: owner.id, scope: { key: "llm-proxy:key" } } });
+  const directory = await db.groupProvider.findUniqueOrThrow({ where: { key: "company" } });
+  assert.equal(directory.baseUrl, env.LLM_ORIGIN, "the relay serves the directory");
+  assert.equal(directory.enabled, true);
+  assert.deepEqual(await grantsOf("company"), ["llm-proxy:key", "weldall:login"]);
+  assert.equal(await db.emailScopeGrant.count({ where: { assignmentId: owner.id } }), 2, "no email grants touched");
+  // The admin turns the directory off and sets another policy: a redeploy keeps both.
+  await db.groupProvider.update({ where: { id: directory.id }, data: { enabled: false } });
   const adminPolicy = { version: 1, shell: false };
   await db.cliSettings.update({ where: { id: "default" }, data: { policy: adminPolicy } });
   await seedTrial(db, trialEnv);
   assert.deepEqual((await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } })).policy, adminPolicy);
-  assert.deepEqual(await ownerScopes(), ["weldall:administer", "weldall:login"]);
+  assert.equal((await db.groupProvider.findUniqueOrThrow({ where: { id: directory.id } })).enabled, false);
   await assert.rejects(seedTrial(db, { ...trialEnv, LLM_ORIGIN: env.WELDALL_ISSUER }), /distinct public origins/);
   console.log(
     "PASS bootstrap: catalog scheduling, configuration locks, idempotency, versioned grants, immutable audience, prefix isolation, admin untouched, trial defaults once.",

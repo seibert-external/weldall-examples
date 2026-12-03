@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { writeEnv } from "../scripts/generate-env.mjs";
 import { generateTrialSecrets } from "../trial/generate-env.mjs";
-import { DEMO_GROUPS, DEMO_SCOPES, demoServices, encryptProviderToken, trialClientPolicy } from "../bootstrap/seed.mjs";
+import { DEMO_GROUPS, DEMO_SCOPES, TRIAL_GROUP, demoServices, encryptProviderToken, trialClientPolicy } from "../bootstrap/seed.mjs";
 
 async function withEnv(run, options = {}) {
   const dir = await mkdtemp(join(tmpdir(), "weldall-demo-test-"));
@@ -231,7 +231,7 @@ test("the model relay is a resource with its own scope, held only by model-demo"
 test("trial secrets: only Weldall's and the relay's, fresh signing keys", () => {
   const secrets = generateTrialSecrets();
   assert.deepEqual(Object.keys(secrets).sort(), [
-    "BETTER_AUTH_SECRET", "LLM_SIGNING_KID", "LLM_SIGNING_PRIVATE_JWK", "LLM_SIGNING_PUBLIC_JWK",
+    "BETTER_AUTH_SECRET", "DEMO_GROUP_PROVIDER_TOKEN", "LLM_SIGNING_KID", "LLM_SIGNING_PRIVATE_JWK", "LLM_SIGNING_PUBLIC_JWK",
     "POSTGRES_PASSWORD", "REDIS_PASSWORD", "WELDALL_CONNECTOR_KEK", "WELDALL_CREDENTIAL_ENCRYPTION_KEY",
     "WELDALL_SETUP_TOKEN", "WELDALL_SIGNING_KID", "WELDALL_SIGNING_PRIVATE_JWK", "WELDALL_SIGNING_PUBLIC_JWK",
   ]);
@@ -253,6 +253,9 @@ test("trial compose: server matches the pinned source and every variable is docu
   const services = [...trial.split(/^services:$/m)[1].split(/^volumes:$/m)[0].matchAll(/^  ([a-z]+):$/gm)].map((x) => x[1]);
   assert.deepEqual(services, ["postgres", "redis", "weldall", "llm", "bootstrap"]);
   assert.match(trial, /command: \[node, bootstrap\/run\.mjs, trial\]/);
+  // The relay's directory serves exactly the domains the login provider admits.
+  assert.ok(trial.includes("LLM_DIRECTORY_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}"));
+  assert.deepEqual(TRIAL_GROUP, { id: "company", scopes: ["weldall:login", "llm-proxy:key"] });
   const variables = new Set([...trial.matchAll(/\$\{([A-Z0-9_]+)/g)].map((x) => x[1]));
   for (const name of variables) {
     // Signing variables are documented once as <S>_SIGNING_*.
