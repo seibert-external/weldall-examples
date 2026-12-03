@@ -1,5 +1,8 @@
 <p align="center">
-  <img alt="Weldall" src="docs/assets/weldall.png" width="364" height="101" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/weldall-on-dark.png" />
+    <img alt="Weldall" src="docs/assets/weldall.png" width="364" height="50" />
+  </picture>
 </p>
 
 <p align="center">
@@ -17,7 +20,7 @@
 
 This is an example of how to set up services for [Weldall](https://weldall.ai), and the public demo
 behind "Demo verbinden" in the Weldall Client. It runs on Docker Compose and contains an authorization
-server, five read-only resource servers in two languages and a group provider for memberships. The
+server, six read-only resource servers in two languages, a model relay and a group provider for memberships. The
 product itself lives in [seibert-external/weldall](https://github.com/seibert-external/weldall).
 
 The data belongs to an invented German company, Brakenstedt Antriebstechnik GmbH: a contract
@@ -128,8 +131,10 @@ npx github:seibert-external/weldall-app-devhost --target http://localhost:4101/d
 2. Set `WELDALL_ISSUER`, `CONTRACTS_ORIGIN`, `CRM_ORIGIN`, `TICKETS_ORIGIN`, `WIKI_ORIGIN`,
    `MAIL_ORIGIN`, `PRAXIS_ORIGIN` and `LLM_ORIGIN` to eight distinct HTTPS origins without a trailing slash.
    `PRAXIS_DEMO_MEMBERS` lists the emails that may read the dental practice (comma-separated;
-   empty: nobody). The model relay `llm` also needs `LLM_UPSTREAM_KEY` as a runtime variable in
+   empty: nobody). `MODEL_DEMO_MEMBERS` lists the emails that get a model key (`model-demo`), same
+   format. The model relay `llm` also needs `LLM_UPSTREAM_KEY` as a runtime variable in
    Coolify; it never goes into a file in git, and the relay does not start without it.
+   `LLM_REPORT_TELEGRAM_TOKEN` and `LLM_REPORT_TELEGRAM_CHAT` (runtime, optional) turn on the report route.
 3. Deploy `compose.yaml`. In Coolify: build pack *Docker Compose*, compose location `/compose.yaml`,
    domains on `weldall:3000`, `contracts:3001`, `crm:8000`, `tickets:3003`, `wiki:3004`,
    `mail:8000`, `praxis:3005`, `llm:3006` and `dex:5556` (host `weldall-demo-login.public.seibert.diy`). `postgres`, `redis` and `bootstrap` belong to this Compose project; they need neither
