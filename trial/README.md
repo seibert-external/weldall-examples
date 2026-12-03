@@ -80,9 +80,9 @@ must answer OIDC discovery, so the check uses Google's; nobody can sign in with 
 
 ```sh
 src="$(grep -oE 'https://github.com/seibert-external/weldall.git#[0-9a-f]{40}' compose.yaml)"
-docker build -f services/node/Dockerfile -t seibertgroup/weldall-examples-node:local .
-docker build -f services/mail/Dockerfile -t seibertgroup/weldall-examples-mail:local .
-docker build -f bootstrap/Dockerfile --build-context weldall-source="$src" -t seibertgroup/weldall-examples-bootstrap:local .
+docker build -f services/node/Dockerfile -t ghcr.io/seibert-external/weldall-examples-node:local .
+docker build -f services/mail/Dockerfile -t ghcr.io/seibert-external/weldall-examples-mail:local .
+docker build -f bootstrap/Dockerfile --build-context weldall-source="$src" -t ghcr.io/seibert-external/weldall-examples-bootstrap:local .
 (umask 077; node trial/generate-env.mjs > .env.trial)
 cat >> .env.trial <<'EOF'
 DEMO_IMAGE_TAG=local

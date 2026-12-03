@@ -149,7 +149,7 @@ the demo company, the company's own login and model access for everyone of its e
 domains and the full variable list: [trial/README.md](trial/README.md).
 
 The images come from [`.github/workflows/images.yml`](.github/workflows/images.yml): pull requests
-build them, a push to `main` publishes `seibertgroup/weldall-examples-node`, `-mail` and `-bootstrap`
+build them, a push to `main` publishes `ghcr.io/seibert-external/weldall-examples-node`, `-mail` and `-bootstrap`
 for linux/amd64 (like the server image) under `sha-<commit>` and `main`. `compose.yaml` keeps building from
 source, so local changes and the live demo never wait for a publish.
 

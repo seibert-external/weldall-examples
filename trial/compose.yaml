@@ -6,9 +6,9 @@
 # image carries that version's database schema.
 x-images:
   weldall: &weldall-image docker.io/seibertgroup/weldall:0.13.0
-  node: &node-image docker.io/seibertgroup/weldall-examples-node:${DEMO_IMAGE_TAG:?Set a published sha- tag}
-  mail: &mail-image docker.io/seibertgroup/weldall-examples-mail:${DEMO_IMAGE_TAG:?Set a published sha- tag}
-  bootstrap: &bootstrap-image docker.io/seibertgroup/weldall-examples-bootstrap:${DEMO_IMAGE_TAG:?Set a published sha- tag}
+  node: &node-image ghcr.io/seibert-external/weldall-examples-node:${DEMO_IMAGE_TAG:?Set a published sha- tag}
+  mail: &mail-image ghcr.io/seibert-external/weldall-examples-mail:${DEMO_IMAGE_TAG:?Set a published sha- tag}
+  bootstrap: &bootstrap-image ghcr.io/seibert-external/weldall-examples-bootstrap:${DEMO_IMAGE_TAG:?Set a published sha- tag}
 # Flat host names below one domain, because the edge certificate covers one level.
 x-origins:
   weldall: &weldall-origin https://${TRIAL_PREFIX:?Required}.${TRIAL_DOMAIN:?Required}
