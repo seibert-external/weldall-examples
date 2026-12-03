@@ -14,6 +14,7 @@ export const KEYS_PER_HOUR = 20;
 export const TOKENS = "llm:tokens";
 const DAY_TTL = 48 * 3600;
 const MINUTE_TTL = 120;
+const HOUR_TTL = 2 * 3600;
 
 export type Limit = "minute" | "account" | "demo" | "concurrent" | "budget";
 
@@ -71,5 +72,5 @@ export async function countReport(redis: RedisLike, subject: string, now: Date):
 
 /** Counts one key issued to an account; true when it is over the hour's limit. Throws when Redis fails. */
 export async function countKey(redis: RedisLike, subject: string, now: Date): Promise<boolean> {
-  return (await count(redis, `llm:keys:${now.toISOString().slice(0, 13)}:${subject}`, 2 * 3600)) > KEYS_PER_HOUR;
+  return (await count(redis, `llm:keys:${now.toISOString().slice(0, 13)}:${subject}`, HOUR_TTL)) > KEYS_PER_HOUR;
 }

@@ -91,8 +91,9 @@ services:
       LOG_LEVEL: INFO
     expose: ["3000"]
     # Own Traefik routers above Coolify's generated one (see trial/README.md, Edge): security
-    # headers on every answer, and a rate limit on login, whose open attempts Weldall caps per
-    # instance. Names carry the prefix: Traefik's names are global on the shared worker.
+    # headers on every answer, and a rate limit on starting a login, whose open attempts Weldall
+    # caps per instance (token refresh and sessions stay unlimited). Names carry the prefix:
+    # Traefik's names are global on the shared worker.
     # No CSP or referrer policy here: Traefik replaces the app's own (the avatar route's sandbox
     # CSP, no-referrer on /login/complete); the browser default referrer policy applies.
     labels:
@@ -100,13 +101,14 @@ services:
       - traefik.http.routers.${TRIAL_PREFIX}-web.priority=1000
       - traefik.http.routers.${TRIAL_PREFIX}-web.entrypoints=http
       - traefik.http.routers.${TRIAL_PREFIX}-web.service=${TRIAL_PREFIX}-web
-      - traefik.http.routers.${TRIAL_PREFIX}-web.middlewares=${TRIAL_PREFIX}-web-headers
-      - traefik.http.routers.${TRIAL_PREFIX}-auth.rule=Host(`${TRIAL_PREFIX}.${TRIAL_DOMAIN}`) && PathPrefix(`/api/auth/`)
+      - traefik.http.routers.${TRIAL_PREFIX}-web.middlewares=${TRIAL_PREFIX}-web-headers,${TRIAL_PREFIX}-gzip
+      - traefik.http.routers.${TRIAL_PREFIX}-auth.rule=Host(`${TRIAL_PREFIX}.${TRIAL_DOMAIN}`) && PathPrefix(`/api/auth/oidc/`)
       - traefik.http.routers.${TRIAL_PREFIX}-auth.priority=1001
       - traefik.http.routers.${TRIAL_PREFIX}-auth.entrypoints=http
       - traefik.http.routers.${TRIAL_PREFIX}-auth.service=${TRIAL_PREFIX}-web
       - traefik.http.routers.${TRIAL_PREFIX}-auth.middlewares=${TRIAL_PREFIX}-web-headers,${TRIAL_PREFIX}-auth-limit
       - traefik.http.services.${TRIAL_PREFIX}-web.loadbalancer.server.port=3000
+      - traefik.http.middlewares.${TRIAL_PREFIX}-gzip.compress=true
       - traefik.http.middlewares.${TRIAL_PREFIX}-web-headers.headers.forcestsheader=true
       - traefik.http.middlewares.${TRIAL_PREFIX}-web-headers.headers.stsseconds=31536000
       - traefik.http.middlewares.${TRIAL_PREFIX}-web-headers.headers.contenttypenosniff=true

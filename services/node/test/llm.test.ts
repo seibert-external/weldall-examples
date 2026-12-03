@@ -277,6 +277,17 @@ test("chat: model replaced, max_tokens clamped to 8192, upstream key used", asyn
   assert.equal(lastSeen().n, undefined);
 });
 
+test("chat: only function tools; server-side tools are refused and never forwarded", async () => {
+  const { chat, mintKey } = await setup();
+  const key = await mintKey();
+  for (const tools of [[{ type: "web_search" }], [{ type: "mcp", server_url: "http://10.0.0.1/" }], { type: "function" }, [null]]) {
+    const response = await chat(key, { model: "weldall-demo", messages: [], tools });
+    assert.equal(response.status, 400, JSON.stringify(tools));
+    await read(response);
+  }
+  assert.equal(seen.length, 0);
+});
+
 test("chat: only the OpenAI chat fields reach the upstream", async () => {
   const { chat, mintKey } = await setup();
   const key = await mintKey();
@@ -567,6 +578,14 @@ test("transcriptions: only the whisper model and the OpenAI form fields; others 
   const extra = await form({ model: "whisper-large-v3-turbo", chunking_strategy: "auto" });
   assert.equal(extra.status, 400);
   await read(extra);
+  const twice = new FormData();
+  twice.append("model", "whisper-large-v3-turbo");
+  twice.append("model", "gpt-4o-transcribe");
+  twice.set("file", new Blob([new Uint8Array([1])], { type: "audio/wav" }), "a.wav");
+  const encoded = new Response(twice);
+  const repeated = await post("/v1/audio/transcriptions", key, Buffer.from(await encoded.arrayBuffer()), encoded.headers.get("content-type")!);
+  assert.equal(repeated.status, 400, "a repeated field is refused");
+  await read(repeated);
   const missing = await post("/v1/audio/transcriptions", key, "model=whisper-large-v3-turbo", "application/x-www-form-urlencoded");
   assert.equal(missing.status, 400);
   await read(missing);
@@ -603,7 +622,7 @@ test("token budget: an answer without usage is charged its prompt bytes and max_
   handler = (_req, res) => json(res, 200, { id: "c1", choices: [{ message: { role: "assistant", content: "kein usage" } }] });
   const body = JSON.stringify({ model: "weldall-demo", messages: [], max_tokens: 100 });
   await read(await chat(key, body));
-  assert.equal(redis.values.get("llm:tokens"), String(Math.ceil(body.length / 4) + 100));
+  assert.equal(redis.values.get("llm:tokens"), String(body.length + 100));
   redis.values.delete("llm:tokens");
   handler = (_req, res) =>
     json(res, 200, { id: "c1", choices: [{ message: { role: "assistant", content: 'x "prompt_tokens": 1, "completion_tokens": 1' } }], usage: { prompt_tokens: 50, completion_tokens: 7 } });
@@ -650,6 +669,22 @@ test("upstream model list: fetched once per minute for every route, also when it
   assert.equal(seen.filter((s) => s.path === "/v1/models").length, 1);
   const down = await setup({ upstreamUrl: "http://127.0.0.1:1/v1" });
   for (let i = 0; i < 3; i++) assert.equal((await down.app.fetch(new Request("http://internal/health/upstream"))).status, 503);
+  // A failure is kept 5 s, not the full minute.
+  const failing = await setup({ upstreamUrl: `http://${upstreamHost}/failing` });
+  handler = (_req, res) => json(res, 500, {});
+  const health = () => failing.app.fetch(new Request("http://internal/health/upstream"));
+  const fetches = () => seen.filter((s) => s.path === "/failing/models").length;
+  assert.equal((await health()).status, 503);
+  assert.equal((await health()).status, 503);
+  assert.equal(fetches(), 1);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 6_000;
+  try {
+    assert.equal((await health()).status, 503);
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(fetches(), 2);
 });
 
 test("key route: at most 20 keys per person and hour", async () => {

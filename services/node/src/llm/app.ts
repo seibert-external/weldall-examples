@@ -18,6 +18,7 @@ const MAX_TOKENS = 8192;
 const MAX_PROMPT_TOKENS = 128_000;
 /** The upstream model list is fetched at most this often, so open routes cannot flood the upstream. */
 const MODELS_TTL = 60_000;
+const MODELS_FAILURE_TTL = 5_000;
 const KEY_TTL = 24 * 3600;
 const MAX_REPORT = 128 * 1024;
 /** Telegram takes at most 4096 characters per message. */
@@ -183,8 +184,8 @@ function knownContent(messages: unknown) {
     if (content === undefined || content === null || typeof content === "string") return true;
     if (!Array.isArray(content)) return false;
     return content.every((part: Part | null) => {
-      const check = typeof part?.type === "string" && Object.hasOwn(PARTS, part.type) ? PARTS[part.type] : undefined;
-      return !!check && check(part!) && Object.keys(part!).every((field) => !field.endsWith("_url") || field === part!.type);
+      if (!part || typeof part.type !== "string" || !Object.hasOwn(PARTS, part.type)) return false;
+      return PARTS[part.type]!(part) && Object.keys(part).every((field) => !field.endsWith("_url") || field === part.type);
     });
   });
 }
@@ -226,12 +227,14 @@ export function createApp(
     const body = (await response.json()) as { data?: { id?: unknown }[] };
     return (body.data ?? []).map((model) => model.id);
   };
-  // One answer, or one failure, serves every caller for MODELS_TTL.
+  // One answer serves every caller for MODELS_TTL, one failure for MODELS_FAILURE_TTL.
   let models: { until: number; ids: Promise<unknown[]> } | undefined;
   const upstreamModels = () => {
     if (!models || models.until <= Date.now()) {
-      models = { until: Date.now() + MODELS_TTL, ids: fetchModels() };
-      models.ids.catch(() => {});
+      const entry = { until: Date.now() + MODELS_TTL, ids: fetchModels() };
+      // A failure is kept briefly; callers handle it, and this catch keeps it from going unhandled.
+      entry.ids.catch(() => void (entry.until = Date.now() + MODELS_FAILURE_TTL));
+      models = entry;
     }
     return models.ids;
   };
@@ -448,6 +451,9 @@ export function createApp(
       if (!body || typeof body !== "object" || Array.isArray(body)) return badRequest("Die Anfrage muss ein JSON-Objekt sein.");
       if (body.model !== MODEL) return modelNotFound();
       if (!knownContent(body.messages)) return badContent();
+      // Server-side tools (web search, MCP) would make the upstream fetch URLs; only the app's own functions pass.
+      if (body.tools !== undefined && !(Array.isArray(body.tools) && body.tools.every((tool) => tool?.type === "function")))
+        return badRequest("Nur Werkzeuge vom Typ function.");
       const given = body.max_completion_tokens ?? body.max_tokens;
       // Allowlist: n, best_of, min_tokens, ignore_eos and other extensions would bypass the token cap.
       const forwarded: Record<string, unknown> = {};
@@ -456,8 +462,9 @@ export function createApp(
       forwarded.max_tokens = typeof given === "number" && given > 0 ? Math.min(given, MAX_TOKENS) : MAX_TOKENS;
       // A stream carries usage only on request; the token budget needs it.
       if (forwarded.stream === true) forwarded.stream_options = { include_usage: true };
-      const charge = Math.min(Math.ceil(raw.length / 4), MAX_PROMPT_TOKENS) + (forwarded.max_tokens as number);
-      return { body: new TextEncoder().encode(JSON.stringify(forwarded)), type: "application/json", charge };
+      // A token is at least one byte of text, so the byte count never undercounts the prompt.
+      const fallback = Math.min(raw.length, MAX_PROMPT_TOKENS) + (forwarded.max_tokens as number);
+      return { body: new TextEncoder().encode(JSON.stringify(forwarded)), type: "application/json", charge: fallback };
     }),
   );
 
@@ -470,7 +477,9 @@ export function createApp(
       } catch {
         return badRequest("Die Anfrage ist kein gültiges Formular.");
       }
-      if (![...form.keys()].every((field) => AUDIO_FIELDS.has(field)) || !(form.get("file") instanceof Blob))
+      // Each field once: the body goes upstream unchanged, and an upstream may read another copy than this check.
+      const fields = [...form.keys()];
+      if (new Set(fields).size !== fields.length || !fields.every((field) => AUDIO_FIELDS.has(field)) || !(form.get("file") instanceof Blob))
         return badRequest("Nur eine Datei und die Felder der OpenAI-Transkription.");
       if (form.get("model") !== WHISPER) return modelNotFound(WHISPER);
       try {

@@ -69,9 +69,12 @@ Instances of different companies share one Coolify worker and its Traefik.
     Traefik replaces a header the app sets itself, so Weldall keeps its own CSP (the avatar
     route's sandbox) and referrer policy (`no-referrer` on login and connections); elsewhere the
     browser default `strict-origin-when-cross-origin` applies.
-  - `/api/auth/*`: 5 requests per second, burst 50. Weldall keeps at most 10,000 open login
-    attempts per instance for 10 minutes; at this rate one source cannot fill them.
+  - `/api/auth/oidc/*` (starting a login, setup, provider admin): 5 requests per second, burst
+    50. Weldall keeps at most 10,000 open login attempts per instance for 10 minutes; at this
+    rate one source cannot fill them. Token refresh and sessions under `/api/auth/` are not
+    limited, so a company behind one address is not slowed down.
   - `/launcher/v1/weldall/key`: 1 request per second, burst 20.
+  - The `weldall` routers compress like Coolify's own (`gzip`).
   - The limits count per client address from the last `X-Forwarded-For` entry. Traefik trusts
     that header only from addresses in its `forwardedHeaders.trustedIPs`; without the edge
     there, all clients of an instance share one budget. That still protects the login, but an
