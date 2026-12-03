@@ -19,7 +19,8 @@ public demo shows the demo company. The trial differs from the demo in `../compo
   Once, together, it grants the admin `llm-proxy:key` and writes the default client policy: model
   provider `weldall` with the model `weldall-demo`, key route
   `https://<p>-llm.<d>/launcher/v1/weldall/key` on host `<p>-llm.<d>`. The desktop app sends chats
-  to `https://<p>-llm.<d>/v1/chat/completions`. A policy or grant the admin changes later stays.
+  to `https://<p>-llm.<d>/v1/chat/completions`. A policy the admin sets later stays, and so does a
+  removed grant, as long as a policy is set.
 
 Weldall installs from `WELDALL_INSTALL_*` on the first start (0.13.0 and later) and checks the
 issuer through OIDC discovery first; an issuer it cannot discover stops the start. The
