@@ -1,11 +1,11 @@
 name: Demo images
 
-# Builds the three demo images that trial/compose.yaml runs, without pushing, so a Dockerfile change
-# cannot break them unnoticed:
+# Builds the three demo images without pushing, so a Dockerfile change cannot break them unnoticed:
 #   weldall-examples-node       services/node/Dockerfile (contracts, crm, tickets, wiki, praxis, llm)
 #   weldall-examples-mail       services/mail/Dockerfile
 #   weldall-examples-bootstrap  bootstrap/Dockerfile, with the Weldall source pinned in compose.yaml
-# Publishing is the operator's job: it pushes them to its own registry (DEMO_IMAGE_REPOSITORY).
+# trial/compose.yaml runs node (llm) and bootstrap. Publishing is the operator's job: it pushes them
+# to its own registry (DEMO_IMAGE_REPOSITORY).
 
 on:
   pull_request:

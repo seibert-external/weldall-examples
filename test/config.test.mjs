@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { writeEnv } from "../scripts/generate-env.mjs";
 import { generateTrialSecrets } from "../trial/generate-env.mjs";
-import { DEMO_GROUPS, DEMO_SCOPES, demoServices, encryptProviderToken, trialClientPolicy } from "../bootstrap/seed.mjs";
+import { DEMO_GROUPS, DEMO_SCOPES, TRIAL_GROUP, demoServices, encryptProviderToken, trialClientPolicy } from "../bootstrap/seed.mjs";
 
 async function withEnv(run, options = {}) {
   const dir = await mkdtemp(join(tmpdir(), "weldall-demo-test-"));
@@ -228,12 +228,15 @@ test("the model relay is a resource with its own scope, held only by model-demo"
   );
 });
 
-test("trial secrets: every generated secret except Dex, fresh signing keys", () => {
+test("trial secrets: only Weldall's and the relay's, fresh signing keys", () => {
   const secrets = generateTrialSecrets();
-  assert.equal(Object.keys(secrets).length, 31);
-  assert.equal("DEX_CLIENT_SECRET" in secrets, false);
+  assert.deepEqual(Object.keys(secrets).sort(), [
+    "BETTER_AUTH_SECRET", "DEMO_GROUP_PROVIDER_TOKEN", "LLM_SIGNING_KID", "LLM_SIGNING_PRIVATE_JWK", "LLM_SIGNING_PUBLIC_JWK",
+    "POSTGRES_PASSWORD", "REDIS_PASSWORD", "WELDALL_CONNECTOR_KEK", "WELDALL_CREDENTIAL_ENCRYPTION_KEY",
+    "WELDALL_SETUP_TOKEN", "WELDALL_SIGNING_KID", "WELDALL_SIGNING_PRIVATE_JWK", "WELDALL_SIGNING_PUBLIC_JWK",
+  ]);
   const keys = Object.entries(secrets).filter(([name]) => name.endsWith("_PRIVATE_JWK"));
-  assert.equal(new Set(keys.map(([, value]) => JSON.parse(value).d)).size, 8);
+  assert.equal(new Set(keys.map(([, value]) => JSON.parse(value).d)).size, 2);
   assert.notDeepEqual(generateTrialSecrets(), secrets);
 });
 
@@ -246,6 +249,13 @@ test("trial compose: server matches the pinned source and every variable is docu
   assert.match(trial, new RegExp(`seibertgroup/weldall:${pinned.replaceAll(".", "\\.")}$`, "m"));
   assert.equal(/^\s+build:/m.test(trial), false);
   assert.equal(/dex|caddy/i.test(trial.replace(/^\s*#.*$/gm, "")), false);
+  // No demo company: Weldall, the relay and what they need.
+  const services = [...trial.split(/^services:$/m)[1].split(/^volumes:$/m)[0].matchAll(/^  ([a-z]+):$/gm)].map((x) => x[1]);
+  assert.deepEqual(services, ["postgres", "redis", "weldall", "llm", "bootstrap"]);
+  assert.match(trial, /command: \[node, bootstrap\/run\.mjs, trial\]/);
+  // The relay's directory serves exactly the domains the login provider admits.
+  assert.ok(trial.includes("LLM_DIRECTORY_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}"));
+  assert.deepEqual(TRIAL_GROUP, { id: "company", scopes: ["weldall:login", "llm-proxy:key"] });
   const variables = new Set([...trial.matchAll(/\$\{([A-Z0-9_]+)/g)].map((x) => x[1]));
   for (const name of variables) {
     // Signing variables are documented once as <S>_SIGNING_*.
@@ -258,16 +268,13 @@ test("trial compose: server matches the pinned source and every variable is docu
 });
 
 test("trial client policy: provider weldall, relay key route and host, relay model", async () => {
-  const env = Object.fromEntries(
-    ["WELDALL_ISSUER", "CONTRACTS_ORIGIN", "CRM_ORIGIN", "TICKETS_ORIGIN", "WIKI_ORIGIN", "MAIL_ORIGIN", "PRAXIS_ORIGIN"]
-      .map((name) => [name, `https://acme-${name.toLowerCase()}.trial.example`]),
-  );
-  env.LLM_ORIGIN = "https://acme-llm.trial.example";
+  // A trial has no demo origins.
+  const env = { WELDALL_ISSUER: "https://acme.trial.example", LLM_ORIGIN: "https://acme-llm.trial.example" };
   assert.deepEqual(trialClientPolicy(env), {
     version: 1,
     modelKey: { url: "https://acme-llm.trial.example/launcher/v1/weldall/key", hosts: ["acme-llm.trial.example"] },
     models: { provider: "weldall", allowed: [{ name: "weldall-demo", context_limit: 128000, supports_vision: true }] },
   });
   const demo = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
-  assert.equal(demo.includes("SEED_CLIENT_POLICY"), false, "the live demo's policy comes from IaC");
+  assert.equal(demo.includes("run.mjs, trial"), false, "the live demo's policy comes from IaC");
 });

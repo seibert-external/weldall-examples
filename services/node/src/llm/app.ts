@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { readConfig, required } from "../shared/config.js";
 import { canonicalFetch, type Env } from "../shared/service.js";
+import { type Directory, readDirectory, registerDirectory } from "./directory.js";
 import { CONCURRENT, concurrency, countReport, countRequest, type Limit, PER_MINUTE, REPORTS_PER_DAY, type RedisLike } from "./limits.js";
 
 export const MODEL = "weldall-demo";
@@ -30,6 +31,8 @@ export type LlmConfig = ReturnType<typeof readConfig> & {
   limitDemo: number;
   /** Reports of the mobile app go to this Telegram chat; without it there is no report route. */
   report?: { token: string; chat: string };
+  /** Trial instances: the group directory that gives the company's domains login and model access. */
+  directory?: Directory;
 };
 
 /** Errors name the variable, never its value, so the start log stays clean. */
@@ -49,6 +52,7 @@ export function readLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfig {
     limitAccount: positive("LLM_LIMIT_ACCOUNT"),
     limitDemo: positive("LLM_LIMIT_DEMO"),
     report: readReport(env),
+    directory: readDirectory(env),
   };
 }
 
@@ -439,6 +443,8 @@ export function createApp(
       return c.json({ status: "unavailable" }, 503);
     }
   });
+
+  if (config.directory) registerDirectory(app, config.directory);
 
   app.notFound(() => refuse(404, "Nicht gefunden.", "invalid_request_error", "not_found"));
   // No error details: they could carry the upstream address.

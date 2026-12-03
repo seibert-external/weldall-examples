@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
-import { seedDemo, DEMO_SCOPES } from "../bootstrap/seed.mjs";
+import { seedDemo, seedTrial, DEMO_SCOPES } from "../bootstrap/seed.mjs";
 
 const db = new PrismaClient();
 const env = {
@@ -158,25 +158,40 @@ try {
     await db.emailScopeGrant.count({ where: { assignmentId: owner.id } }),
     2,
   );
-  // Trials: the default client policy is written once and never over an existing one.
+  // Trials: the relay on every run; once, its directory with the group `company` and the client policy.
   await db.downstreamResource.update({ where: { key: "crm" }, data: { createdBy: "weldall-demo-bootstrap" } });
-  // Weldall creates the row on its first start; the seed never creates it.
-  await assert.rejects(seedDemo(db, { ...env, SEED_CLIENT_POLICY: "true" }));
+  const trialEnv = {
+    WELDALL_ISSUER: env.WELDALL_ISSUER,
+    LLM_ORIGIN: env.LLM_ORIGIN,
+    DEMO_GROUP_PROVIDER_TOKEN: randomBytes(32).toString("hex"),
+    WELDALL_CREDENTIAL_ENCRYPTION_KEY: env.WELDALL_CREDENTIAL_ENCRYPTION_KEY,
+  };
+  // Weldall creates the settings row on its first start; the seed never creates it.
+  await assert.rejects(seedTrial(db, trialEnv));
   assert.equal(await db.cliSettings.count(), 0);
   await db.cliSettings.create({ data: { id: "default", logoUrl: "", createdBy: "upstream", updatedBy: "upstream" } });
   await seedDemo(db, env);
-  assert.equal((await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } })).policy, null);
-  await seedDemo(db, { ...env, SEED_CLIENT_POLICY: "true" });
+  assert.equal((await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } })).policy, null, "the demo never writes a policy");
+  await seedTrial(db, trialEnv);
   const seeded = await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } });
   assert.equal(seeded.policy.models.provider, "weldall");
   assert.equal(seeded.policy.modelKey.url, `${env.LLM_ORIGIN}/launcher/v1/weldall/key`);
   assert.equal(seeded.version, 2);
+  const directory = await db.groupProvider.findUniqueOrThrow({ where: { key: "company" } });
+  assert.equal(directory.baseUrl, env.LLM_ORIGIN, "the relay serves the directory");
+  assert.equal(directory.enabled, true);
+  assert.deepEqual(await grantsOf("company"), ["llm-proxy:key", "weldall:login"]);
+  assert.equal(await db.emailScopeGrant.count({ where: { assignmentId: owner.id } }), 2, "no email grants touched");
+  // The admin turns the directory off and sets another policy: a redeploy keeps both.
+  await db.groupProvider.update({ where: { id: directory.id }, data: { enabled: false } });
   const adminPolicy = { version: 1, shell: false };
   await db.cliSettings.update({ where: { id: "default" }, data: { policy: adminPolicy } });
-  await seedDemo(db, { ...env, SEED_CLIENT_POLICY: "true" });
+  await seedTrial(db, trialEnv);
   assert.deepEqual((await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } })).policy, adminPolicy);
+  assert.equal((await db.groupProvider.findUniqueOrThrow({ where: { id: directory.id } })).enabled, false);
+  await assert.rejects(seedTrial(db, { ...trialEnv, LLM_ORIGIN: env.WELDALL_ISSUER }), /distinct public origins/);
   console.log(
-    "PASS bootstrap: catalog scheduling, configuration locks, idempotency, versioned grants, immutable audience, prefix isolation, admin untouched.",
+    "PASS bootstrap: catalog scheduling, configuration locks, idempotency, versioned grants, immutable audience, prefix isolation, admin untouched, trial defaults once.",
   );
 } finally {
   await db.$disconnect();

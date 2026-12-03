@@ -32,6 +32,4 @@ def read_config():
         "praxis_members": os.environ.get("PRAXIS_DEMO_MEMBERS", ""),
         # Comma-separated emails in the model-demo group; empty means nobody.
         "model_members": os.environ.get("MODEL_DEMO_MEMBERS", ""),
-        # Comma-separated email domains whose people are all in model-demo; empty means none.
-        "model_domains": os.environ.get("MODEL_DEMO_DOMAINS", ""),
     }

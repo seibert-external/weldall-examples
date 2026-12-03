@@ -3,10 +3,11 @@
 import { fileURLToPath } from "node:url";
 import { generateSecrets } from "../scripts/generate-env.mjs";
 
+// The trial runs Weldall and the model relay only: no Dex, no demo services.
+const TRIAL_SECRETS = /^(POSTGRES_PASSWORD|REDIS_PASSWORD|BETTER_AUTH_SECRET|DEMO_GROUP_PROVIDER_TOKEN|WELDALL_.+|LLM_SIGNING_.+)$/;
+
 export function generateTrialSecrets() {
-  // Dex is not part of the trial stack.
-  const { DEX_CLIENT_SECRET, ...secrets } = generateSecrets();
-  return secrets;
+  return Object.fromEntries(Object.entries(generateSecrets()).filter(([name]) => TRIAL_SECRETS.test(name)));
 }
 
 // Single-quoted env lines; no generated value contains a quote or a newline.
