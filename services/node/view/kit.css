@@ -219,4 +219,8 @@ details.more[open] > summary svg { transform: rotate(90deg); }
   .hero-figure { text-align: left; }
   .split { grid-template-columns: 1fr; }
   .figure { font-size: 30px; }
+  /* Four stats wrap to two rows: the divider follows the column, not the order. */
+  .stats { grid-template-columns: 1fr 1fr; }
+  .stat:nth-child(odd) { padding-left: 0; border-left: 0; }
+  .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
 }

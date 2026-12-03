@@ -5,7 +5,7 @@
 .fn-row { display: grid; grid-template-columns: 112px 1fr 64px; gap: 14px; align-items: center; }
 .fn-label { font-size: 13px; font-weight: 550; }
 .fn-track { display: flex; justify-content: center; }
-.fn-bar { position: relative; display: flex; align-items: center; justify-content: center; height: 30px; border-radius: 6px; transform-origin: center; animation: grow-c .8s cubic-bezier(.2, .7, .2, 1) both; }
+.fn-bar { position: relative; display: flex; align-items: center; justify-content: center; height: 30px; border-radius: 6px; min-width: max-content; padding: 0 8px; transform-origin: center; animation: grow-c .8s cubic-bezier(.2, .7, .2, 1) both; }
 .fn-0 { background: var(--accent-3); }
 .fn-1 { background: color-mix(in srgb, var(--accent) 38%, transparent); }
 .fn-2 { background: color-mix(in srgb, var(--accent) 62%, transparent); }
@@ -45,6 +45,8 @@
 @media (max-width: 600px) {
   .fn-row { grid-template-columns: 92px 1fr; }
   .fn-meta { display: none; }
+  .filters { flex-wrap: wrap; }
+  .filters .eyebrow { flex-basis: 100%; }
   .p-item { grid-template-columns: 34px minmax(0, 1fr) 30px; }
   .p-when { grid-column: 2; text-align: left; }
   .p-value { display: none; }
