@@ -1,15 +1,11 @@
-"""DEMO DIRECTORY: every verified identity gets the demo-readers group.
-
-Weldall performs identity verification and decides who may sign in: in the public
-demo anyone, in a trial instance only the company's email domains (the login
-provider's allowed domains). This directory never restricts login itself.
+"""PUBLIC DEMO ONLY: every verified identity gets the demo-readers group.
 
 The listed members (PRAXIS_DEMO_MEMBERS) also get praxis-demo, which reads the
 fictional dental practice used in customer demos. The members in
-MODEL_DEMO_MEMBERS, and everyone whose email domain is in MODEL_DEMO_DOMAINS
-(trial instances: the company domain), also get model-demo, which allows the
-mobile app's model key. This Token-protected directory is not an identity
-provider and must never be the group source for real company data.
+MODEL_DEMO_MEMBERS also get model-demo, which allows the mobile app's model
+key. Weldall performs identity verification. This Token-protected directory is
+not an identity provider and must never be connected to a real company
+instance.
 """
 
 import hashlib
@@ -46,7 +42,6 @@ def provider_router(
     token: str,
     praxis_members: frozenset[str] = frozenset(),
     model_members: frozenset[str] = frozenset(),
-    model_domains: frozenset[str] = frozenset(),
 ):
     if len(token) < 32:
         raise ValueError("DEMO_GROUP_PROVIDER_TOKEN must contain at least 32 characters")
@@ -95,7 +90,7 @@ def provider_router(
         groups = [GROUP["ou"]]
         if email in praxis_members:
             groups.append(PRAXIS_GROUP["ou"])
-        if email in model_members or email.rpartition("@")[2] in model_domains:
+        if email in model_members:
             groups.append(MODEL_GROUP["ou"])
         return {"username": username, "email": email, "is_active": True, "groups": groups}
 

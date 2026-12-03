@@ -78,28 +78,32 @@ function assertOwned(row, identity) {
 }
 
 // Scope and path default to the read-only demo API; the relay overrides both.
-export function demoServices(env) {
-  return DEMO_SERVICES.map((service) => {
-    const serviceOrigin = origin(env[service.env]);
-    const path = service.path ?? "/api";
-    return {
-      ...service,
-      origin: serviceOrigin,
-      scope: service.scope ?? `${service.key}:read`,
-      scopeDescription: service.scopeDescription ?? `Read fictional ${service.key} demo data`,
-      path,
-      resourceIdentifier: `${serviceOrigin}${path}`,
-      skillDiscovery: service.skillDiscovery ?? true,
-    };
-  });
+function resolveService(service, env) {
+  const serviceOrigin = origin(env[service.env]);
+  const path = service.path ?? "/api";
+  return {
+    ...service,
+    origin: serviceOrigin,
+    scope: service.scope ?? `${service.key}:read`,
+    scopeDescription: service.scopeDescription ?? `Read fictional ${service.key} demo data`,
+    path,
+    resourceIdentifier: `${serviceOrigin}${path}`,
+    skillDiscovery: service.skillDiscovery ?? true,
+  };
 }
 
-// Trials only (SEED_CLIENT_POLICY=true): the desktop app's provider `weldall` takes its key
-// route and models from the default client policy and sends chats to the route's origin
-// plus /v1/chat/completions. The live demo sets its policy through IaC instead.
+export function demoServices(env) {
+  return DEMO_SERVICES.map((service) => resolveService(service, env));
+}
+
+const relayService = (env) => resolveService(DEMO_SERVICES.find((service) => service.key === "llm"), env);
+
+// The desktop app's provider `weldall` takes its key route and models from the default client
+// policy and sends chats to the route's origin plus /v1/chat/completions. Trials seed it; the
+// live demo sets its policy through IaC instead.
 // The model name is the relay's MODEL in services/node/src/llm/app.ts.
 export function trialClientPolicy(env) {
-  const relay = demoServices(env).find((service) => service.key === "llm");
+  const relay = relayService(env);
   return {
     version: 1,
     modelKey: { url: `${relay.resourceIdentifier}/key`, hosts: [new URL(relay.origin).hostname] },
@@ -125,106 +129,8 @@ export async function seedDemo(db, env) {
     env.WELDALL_CREDENTIAL_ENCRYPTION_KEY,
   );
   return db.$transaction(async (tx) => {
-    // Match upstream domain/configuration.ts: admin/IaC and seed share this order.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(49350618)`;
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(49350617)`;
-    for (const service of services) {
-      assertOwned(
-        await tx.scope.findUnique({ where: { key: service.scope } }),
-        service.scope,
-      );
-      const scope = await tx.scope.upsert({
-        where: { key: service.scope },
-        create: {
-          key: service.scope,
-          description: service.scopeDescription,
-          createdBy: actor,
-          updatedBy: actor,
-        },
-        update: {},
-      });
-      const current = await tx.downstreamResource.findUnique({
-        where: { key: service.key },
-        include: { scopes: true, requestPrefixes: true },
-      });
-      assertOwned(current, service.key);
-      if (current && current.resourceIdentifier !== service.resourceIdentifier)
-        throw new Error(`Resource identity changed for ${service.key}; explicitly replace the resource before changing its origin`);
-      const desired = {
-        name: service.name,
-        resourceIdentifier: service.resourceIdentifier,
-        authorizationServer: service.origin,
-        downstreamClientId: `weldall-cli-at-${service.key}`,
-        enabled: true,
-        skillDiscoveryEnabled: service.skillDiscovery,
-      };
-      const changed =
-        current &&
-        (Object.entries(desired).some(
-          ([key, value]) => current[key] !== value,
-        ) ||
-          current.scopes.length !== 1 ||
-          current.scopes[0]?.scopeId !== scope.id ||
-          current.requestPrefixes.length !== 1 ||
-          current.requestPrefixes[0]?.urlPrefix !== service.resourceIdentifier);
-      const resource = await tx.downstreamResource.upsert({
-        where: { key: service.key },
-        create: {
-          key: service.key,
-          ...desired,
-          createdBy: actor,
-          updatedBy: actor,
-        },
-        update: changed
-          ? { ...desired, version: { increment: 1 }, updatedBy: actor }
-          : {},
-      });
-      await tx.resourceScope.deleteMany({
-        where: { resourceId: resource.id, scopeId: { not: scope.id } },
-      });
-      await tx.resourceScope.upsert({
-        where: {
-          resourceId_scopeId: { resourceId: resource.id, scopeId: scope.id },
-        },
-        create: { resourceId: resource.id, scopeId: scope.id },
-        update: {},
-      });
-      await tx.resourceRequestPrefix.deleteMany({
-        where: {
-          resourceId: resource.id,
-          urlPrefix: { not: service.resourceIdentifier },
-        },
-      });
-      const foreignPrefixes = await tx.resourceRequestPrefix.findMany({
-        where: { resourceId: { not: resource.id } },
-      });
-      // Our prefix overlaps /, itself and every descendant of it.
-      // Compare path segments, not string startsWith (which matches /api2).
-      const overlaps = foreignPrefixes.some(({ urlPrefix }) => {
-        const url = new URL(urlPrefix);
-        const path = url.pathname.replace(/\/+$/, "") || "/";
-        return url.origin === service.origin &&
-          (path === "/" || path === service.path || path.startsWith(`${service.path}/`));
-      });
-      if (overlaps)
-        throw new Error("Request prefix overlaps another resource");
-      await tx.resourceRequestPrefix.upsert({
-        where: { urlPrefix: service.resourceIdentifier },
-        create: {
-          resourceId: resource.id,
-          urlPrefix: service.resourceIdentifier,
-          createdBy: actor,
-        },
-        update: {},
-      });
-      // refreshDueCatalogs only sweeps existing rows, including on first deploy.
-      if (service.skillDiscovery)
-        await tx.discoveredSkillCatalog.upsert({
-          where: { resourceId: resource.id },
-          create: { resourceId: resource.id, nextRefreshAt: new Date(0) },
-          update: { nextRefreshAt: new Date(0) },
-        });
-    }
+    await lockConfiguration(tx);
+    for (const service of services) await seedResource(tx, service);
     assertOwned(
       await tx.groupProvider.findUnique({ where: { key: "demo-readers" } }),
       "demo-readers",
@@ -262,15 +168,155 @@ export async function seedDemo(db, env) {
         ids.push((await tx.scope.findUniqueOrThrow({ where: { key } })).id);
       await assignGroup(tx, providerId, group.id, ids);
     }
-    if (env.SEED_CLIENT_POLICY === "true") {
-      // Weldall creates the row on its first start. A policy set since (admin UI, IaC) stays.
-      const settings = await tx.cliSettings.findUniqueOrThrow({ where: { id: "default" } });
-      if (settings.policy === null)
-        await tx.cliSettings.update({
-          where: { id: "default" },
-          data: { policy: trialClientPolicy(env), version: { increment: 1 }, updatedBy: actor },
-        });
-    }
+  });
+}
+
+/** Both upstream configuration locks, in the order admin, IaC and the seed share. */
+async function lockConfiguration(tx) {
+  // Match upstream domain/configuration.ts.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(49350618)`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(49350617)`;
+}
+
+/** One resource with its single scope and request prefix; returns the scope. */
+async function seedResource(tx, service) {
+  assertOwned(
+    await tx.scope.findUnique({ where: { key: service.scope } }),
+    service.scope,
+  );
+  const scope = await tx.scope.upsert({
+    where: { key: service.scope },
+    create: {
+      key: service.scope,
+      description: service.scopeDescription,
+      createdBy: actor,
+      updatedBy: actor,
+    },
+    update: {},
+  });
+  const current = await tx.downstreamResource.findUnique({
+    where: { key: service.key },
+    include: { scopes: true, requestPrefixes: true },
+  });
+  assertOwned(current, service.key);
+  if (current && current.resourceIdentifier !== service.resourceIdentifier)
+    throw new Error(`Resource identity changed for ${service.key}; explicitly replace the resource before changing its origin`);
+  const desired = {
+    name: service.name,
+    resourceIdentifier: service.resourceIdentifier,
+    authorizationServer: service.origin,
+    downstreamClientId: `weldall-cli-at-${service.key}`,
+    enabled: true,
+    skillDiscoveryEnabled: service.skillDiscovery,
+  };
+  const changed =
+    current &&
+    (Object.entries(desired).some(
+      ([key, value]) => current[key] !== value,
+    ) ||
+      current.scopes.length !== 1 ||
+      current.scopes[0]?.scopeId !== scope.id ||
+      current.requestPrefixes.length !== 1 ||
+      current.requestPrefixes[0]?.urlPrefix !== service.resourceIdentifier);
+  const resource = await tx.downstreamResource.upsert({
+    where: { key: service.key },
+    create: {
+      key: service.key,
+      ...desired,
+      createdBy: actor,
+      updatedBy: actor,
+    },
+    update: changed
+      ? { ...desired, version: { increment: 1 }, updatedBy: actor }
+      : {},
+  });
+  await tx.resourceScope.deleteMany({
+    where: { resourceId: resource.id, scopeId: { not: scope.id } },
+  });
+  await tx.resourceScope.upsert({
+    where: {
+      resourceId_scopeId: { resourceId: resource.id, scopeId: scope.id },
+    },
+    create: { resourceId: resource.id, scopeId: scope.id },
+    update: {},
+  });
+  await tx.resourceRequestPrefix.deleteMany({
+    where: {
+      resourceId: resource.id,
+      urlPrefix: { not: service.resourceIdentifier },
+    },
+  });
+  const foreignPrefixes = await tx.resourceRequestPrefix.findMany({
+    where: { resourceId: { not: resource.id } },
+  });
+  // Our prefix overlaps /, itself and every descendant of it.
+  // Compare path segments, not string startsWith (which matches /api2).
+  const overlaps = foreignPrefixes.some(({ urlPrefix }) => {
+    const url = new URL(urlPrefix);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    return url.origin === service.origin &&
+      (path === "/" || path === service.path || path.startsWith(`${service.path}/`));
+  });
+  if (overlaps)
+    throw new Error("Request prefix overlaps another resource");
+  await tx.resourceRequestPrefix.upsert({
+    where: { urlPrefix: service.resourceIdentifier },
+    create: {
+      resourceId: resource.id,
+      urlPrefix: service.resourceIdentifier,
+      createdBy: actor,
+    },
+    update: {},
+  });
+  // refreshDueCatalogs only sweeps existing rows, including on first deploy.
+  if (service.skillDiscovery)
+    await tx.discoveredSkillCatalog.upsert({
+      where: { resourceId: resource.id },
+      create: { resourceId: resource.id, nextRefreshAt: new Date(0) },
+      update: { nextRefreshAt: new Date(0) },
+    });
+  return scope;
+}
+
+/**
+ * Trial instances: no demo company and no group directory. Registers the model relay and,
+ * once, the defaults: the client policy and model access for the admin Weldall installed
+ * from WELDALL_INSTALL_*. The admin grants colleagues weldall:login and llm-proxy:key in
+ * the admin UI; the login provider admits only the company's domains.
+ */
+export async function seedTrial(db, env) {
+  const relay = relayService(env);
+  if (origin(env.WELDALL_ISSUER) === relay.origin)
+    throw new Error("Weldall and the model relay require distinct public origins");
+  return db.$transaction(async (tx) => {
+    await lockConfiguration(tx);
+    const scope = await seedResource(tx, relay);
+    // Defaults are written once, together: Weldall creates the row on its first start with no
+    // policy. A policy or grant the admin changed since (admin UI, IaC) stays.
+    const settings = await tx.cliSettings.findUniqueOrThrow({ where: { id: "default" } });
+    if (settings.policy !== null) return;
+    const installation = await tx.loginInstallation.findUnique({
+      where: { id: "default" },
+      include: { completedAdminUser: true },
+    });
+    if (installation?.state !== "COMPLETED" || !installation.completedAdminUser)
+      throw new Error("Weldall is not installed yet; set WELDALL_INSTALL_*");
+    const assignment = await tx.emailScopeAssignment.findUniqueOrThrow({
+      where: { normalizedEmail: installation.completedAdminUser.email },
+    });
+    await tx.emailScopeGrant.upsert({
+      where: { assignmentId_scopeId: { assignmentId: assignment.id, scopeId: scope.id } },
+      create: { assignmentId: assignment.id, scopeId: scope.id, createdBy: actor },
+      update: {},
+    });
+    await tx.emailScopeAssignment.update({
+      where: { id: assignment.id },
+      data: { version: { increment: 1 }, updatedBy: actor },
+    });
+    await tx.cliSettings.update({
+      where: { id: "default" },
+      data: { policy: trialClientPolicy(env), version: { increment: 1 }, updatedBy: actor },
+    });
   });
 }
 

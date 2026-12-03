@@ -1,6 +1,7 @@
-# One 14-day trial instance: the demo company plus the trial company's own login.
-# Everything comes from prebuilt images; nothing is built on deploy. The operator builds the three
-# demo images from this repository and pushes them to its own registry (DEMO_IMAGE_REPOSITORY).
+# One 14-day trial instance for one company: Weldall with the company's own login and the model
+# relay, no demo company. The tester connects the company's own systems in Weldall.
+# Everything comes from prebuilt images; nothing is built on deploy. The operator builds the node
+# and bootstrap images from this repository and pushes them to its own registry (DEMO_IMAGE_REPOSITORY).
 # Variables, and which are runtime-only, are listed in trial/README.md.
 #
 # Weldall's version must match the server source pinned in ../compose.yaml: the bootstrap
@@ -8,24 +9,12 @@
 x-images:
   weldall: &weldall-image docker.io/seibertgroup/weldall:0.13.0
   node: &node-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-node:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}
-  mail: &mail-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-mail:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}
   bootstrap: &bootstrap-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-bootstrap:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}
 # Flat host names below one domain, because the edge certificate covers one level.
 x-origins:
   weldall: &weldall-origin https://${TRIAL_PREFIX:?Required}.${TRIAL_DOMAIN:?Required}
-  contracts: &contracts-origin https://${TRIAL_PREFIX:?Required}-contracts.${TRIAL_DOMAIN:?Required}
-  crm: &crm-origin https://${TRIAL_PREFIX:?Required}-crm.${TRIAL_DOMAIN:?Required}
-  tickets: &tickets-origin https://${TRIAL_PREFIX:?Required}-tickets.${TRIAL_DOMAIN:?Required}
-  wiki: &wiki-origin https://${TRIAL_PREFIX:?Required}-wiki.${TRIAL_DOMAIN:?Required}
-  mail: &mail-origin https://${TRIAL_PREFIX:?Required}-mail.${TRIAL_DOMAIN:?Required}
-  praxis: &praxis-origin https://${TRIAL_PREFIX:?Required}-praxis.${TRIAL_DOMAIN:?Required}
   llm: &llm-origin https://${TRIAL_PREFIX:?Required}-llm.${TRIAL_DOMAIN:?Required}
 x-database-url: &database-url postgresql://weldall:${POSTGRES_PASSWORD:?Required}@postgres:5432/weldall
-x-redis-url: &redis-url redis://:${REDIS_PASSWORD:?Required}@redis:6379/0
-x-node-health: &node-health
-  interval: 10s
-  timeout: 5s
-  retries: 12
 
 services:
   postgres:
@@ -48,7 +37,7 @@ services:
     restart: unless-stopped
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Required}
-    # Always fsync accepted proofs. Eviction or lost AOF would allow replay.
+    # Always fsync accepted proofs and model keys. Eviction or lost AOF would allow replay.
     command:
       [
         sh,
@@ -102,100 +91,14 @@ services:
       start_period: 90s
       retries: 12
 
-  contracts:
-    image: *node-image
-    command: [contracts]
-    restart: unless-stopped
-    depends_on: &needs-redis
-      redis:
-        condition: service_healthy
-    environment:
-      WELDALL_ISSUER: *weldall-origin
-      CONTRACTS_ORIGIN: *contracts-origin
-      CONTRACTS_SIGNING_PRIVATE_JWK: ${CONTRACTS_SIGNING_PRIVATE_JWK:?Required}
-      CONTRACTS_SIGNING_PUBLIC_JWK: ${CONTRACTS_SIGNING_PUBLIC_JWK:?Required}
-      CONTRACTS_SIGNING_KID: ${CONTRACTS_SIGNING_KID:?Required}
-      REDIS_URL: *redis-url
-    expose: ["3001"]
-    healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:3001/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      <<: *node-health
-
-  crm:
-    image: *node-image
-    command: [crm]
-    restart: unless-stopped
-    depends_on: *needs-redis
-    environment:
-      WELDALL_ISSUER: *weldall-origin
-      CRM_ORIGIN: *crm-origin
-      CRM_SIGNING_PRIVATE_JWK: ${CRM_SIGNING_PRIVATE_JWK:?Required}
-      CRM_SIGNING_PUBLIC_JWK: ${CRM_SIGNING_PUBLIC_JWK:?Required}
-      CRM_SIGNING_KID: ${CRM_SIGNING_KID:?Required}
-      REDIS_URL: *redis-url
-    expose: ["8000"]
-    healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:8000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      <<: *node-health
-
-  tickets:
-    image: *node-image
-    command: [tickets]
-    restart: unless-stopped
-    depends_on: *needs-redis
-    environment:
-      WELDALL_ISSUER: *weldall-origin
-      TICKETS_ORIGIN: *tickets-origin
-      TICKETS_SIGNING_PRIVATE_JWK: ${TICKETS_SIGNING_PRIVATE_JWK:?Required}
-      TICKETS_SIGNING_PUBLIC_JWK: ${TICKETS_SIGNING_PUBLIC_JWK:?Required}
-      TICKETS_SIGNING_KID: ${TICKETS_SIGNING_KID:?Required}
-      REDIS_URL: *redis-url
-    expose: ["3003"]
-    healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:3003/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      <<: *node-health
-
-  wiki:
-    image: *node-image
-    command: [wiki]
-    restart: unless-stopped
-    depends_on: *needs-redis
-    environment:
-      WELDALL_ISSUER: *weldall-origin
-      WIKI_ORIGIN: *wiki-origin
-      WIKI_SIGNING_PRIVATE_JWK: ${WIKI_SIGNING_PRIVATE_JWK:?Required}
-      WIKI_SIGNING_PUBLIC_JWK: ${WIKI_SIGNING_PUBLIC_JWK:?Required}
-      WIKI_SIGNING_KID: ${WIKI_SIGNING_KID:?Required}
-      REDIS_URL: *redis-url
-    expose: ["3004"]
-    healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:3004/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      <<: *node-health
-
-  # Fictional dental practice; only PRAXIS_DEMO_MEMBERS read it (default: nobody).
-  praxis:
-    image: *node-image
-    command: [praxis]
-    restart: unless-stopped
-    depends_on: *needs-redis
-    environment:
-      WELDALL_ISSUER: *weldall-origin
-      PRAXIS_ORIGIN: *praxis-origin
-      PRAXIS_SIGNING_PRIVATE_JWK: ${PRAXIS_SIGNING_PRIVATE_JWK:?Required}
-      PRAXIS_SIGNING_PUBLIC_JWK: ${PRAXIS_SIGNING_PUBLIC_JWK:?Required}
-      PRAXIS_SIGNING_KID: ${PRAXIS_SIGNING_KID:?Required}
-      REDIS_URL: *redis-url
-    expose: ["3005"]
-    healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:3005/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      <<: *node-health
-
   # Model relay: personal 24-hour keys and request limits; the SeibertGPT key stays here.
   llm:
     image: *node-image
     command: [llm]
     restart: unless-stopped
-    depends_on: *needs-redis
+    depends_on:
+      redis:
+        condition: service_healthy
     environment:
       WELDALL_ISSUER: *weldall-origin
       LLM_ORIGIN: *llm-origin
@@ -207,68 +110,29 @@ services:
       LLM_UPSTREAM_MODEL: ${LLM_UPSTREAM_MODEL:-deepseek-v4-flash}
       LLM_LIMIT_ACCOUNT: ${LLM_LIMIT_ACCOUNT:-1000}
       LLM_LIMIT_DEMO: ${LLM_LIMIT_DEMO:-3000}
-      REDIS_URL: *redis-url
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Required}@redis:6379/0
     expose: ["3006"]
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3006/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      <<: *node-health
-
-  # Mail API and the group provider: everyone gets the demo company (weldall:login and
-  # read scopes); everyone of the trial company's domain also gets model access.
-  mail:
-    image: *mail-image
-    restart: unless-stopped
-    depends_on: *needs-redis
-    environment:
-      WELDALL_ISSUER: *weldall-origin
-      MAIL_ORIGIN: *mail-origin
-      MAIL_SIGNING_PRIVATE_JWK: ${MAIL_SIGNING_PRIVATE_JWK:?Required}
-      MAIL_SIGNING_PUBLIC_JWK: ${MAIL_SIGNING_PUBLIC_JWK:?Required}
-      MAIL_SIGNING_KID: ${MAIL_SIGNING_KID:?Required}
-      DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
-      PRAXIS_DEMO_MEMBERS: ${PRAXIS_DEMO_MEMBERS:-}
-      MODEL_DEMO_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}
-      REDIS_URL: *redis-url
-    expose: ["8000"]
-    healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 12
 
+  # Registers the relay in Weldall and, once, gives the installed admin model access and the
+  # desktop app its default client policy (provider weldall, model weldall-demo, key route on llm).
   bootstrap:
     image: *bootstrap-image
+    command: [node, bootstrap/run.mjs, trial]
     restart: "no"
     depends_on:
       weldall:
         condition: service_healthy
-      contracts:
-        condition: service_healthy
-      crm:
-        condition: service_healthy
-      tickets:
-        condition: service_healthy
-      wiki:
-        condition: service_healthy
-      mail:
-        condition: service_healthy
-      praxis:
+      llm:
         condition: service_healthy
     environment:
       POSTGRES_URL: *database-url
       WELDALL_ISSUER: *weldall-origin
-      CONTRACTS_ORIGIN: *contracts-origin
-      CRM_ORIGIN: *crm-origin
-      TICKETS_ORIGIN: *tickets-origin
-      WIKI_ORIGIN: *wiki-origin
-      MAIL_ORIGIN: *mail-origin
-      PRAXIS_ORIGIN: *praxis-origin
       LLM_ORIGIN: *llm-origin
-      DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
-      WELDALL_CREDENTIAL_ENCRYPTION_KEY: ${WELDALL_CREDENTIAL_ENCRYPTION_KEY:?Required}
-      # Default client policy for the desktop app: provider weldall, model weldall-demo,
-      # key route on llm. Written once; a policy the admin sets later stays.
-      SEED_CLIENT_POLICY: "true"
 
 volumes:
   postgres-data:
