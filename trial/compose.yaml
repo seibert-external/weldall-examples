@@ -76,6 +76,11 @@ services:
       WELDALL_INSTALL_OIDC_CLIENT_ID: ${WELDALL_INSTALL_OIDC_CLIENT_ID:?Required}
       WELDALL_INSTALL_OIDC_CLIENT_SECRET: ${WELDALL_INSTALL_OIDC_CLIENT_SECRET:?Required}
       WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}
+      # Optional connectors seeded with the installation, e.g. the operator's shared Google client.
+      WELDALL_INSTALL_CONNECTORS: ${WELDALL_INSTALL_CONNECTORS:-}
+      # Optional: connector OAuth callbacks through the operator's relay. Both or neither.
+      WELDALL_CONNECTOR_CALLBACK_BASE: ${WELDALL_CONNECTOR_CALLBACK_BASE:-}
+      WELDALL_CONNECTOR_STATE_PREFIX: ${WELDALL_CONNECTOR_STATE_PREFIX:-}
       LOG_LEVEL: INFO
     expose: ["3000"]
     healthcheck:

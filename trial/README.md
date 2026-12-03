@@ -60,6 +60,9 @@ Build-time: none. All variables are runtime variables.
 | `WELDALL_INSTALL_OIDC_CLIENT_ID` | no | provisioning | OIDC client id |
 | `WELDALL_INSTALL_OIDC_CLIENT_SECRET` | yes | provisioning | OIDC client secret |
 | `WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS` | no | provisioning | Company domain(s), comma-separated: who may sign in and use models |
+| `WELDALL_INSTALL_CONNECTORS` | yes | provisioning | Optional JSON array of connectors seeded with the installation; holds their client secrets |
+| `WELDALL_CONNECTOR_CALLBACK_BASE` | no | provisioning | Optional central OAuth callback relay, e.g. `https://try.example.com/oauth`; set with the prefix |
+| `WELDALL_CONNECTOR_STATE_PREFIX` | no | provisioning | Optional routing prefix of every OAuth state for the relay, e.g. `TRIAL_PREFIX` |
 | `LLM_UPSTREAM_KEY` | yes | provisioning | SeibertGPT key of this instance |
 | `LLM_UPSTREAM_URL` | no | default `https://api.seibert.ai/v1` | OpenAI-compatible upstream |
 | `LLM_UPSTREAM_MODEL` | no | default `deepseek-v4-flash` | Upstream model alias |
