@@ -6,13 +6,19 @@ import { z } from "zod";
 import { readConfig, required } from "../shared/config.js";
 import { canonicalFetch, type Env } from "../shared/service.js";
 import { type Directory, readDirectory, registerDirectory } from "./directory.js";
-import { CONCURRENT, concurrency, countReport, countRequest, type Limit, PER_MINUTE, REPORTS_PER_DAY, type RedisLike } from "./limits.js";
+import { CONCURRENT, concurrency, countKey, countReport, countRequest, KEYS_PER_HOUR, type Limit, PER_MINUTE, REPORTS_PER_DAY, type RedisLike, TOKENS } from "./limits.js";
 
 export const MODEL = "weldall-demo";
 const WHISPER = "whisper-large-v3-turbo";
 const SCOPE = "llm-proxy:key";
-const MAX_BODY = 12 * 1024 * 1024;
+/** Room for inline screenshots and a few minutes of dictation; bounds the relay's memory per request. */
+const MAX_BODY = 8 * 1024 * 1024;
 const MAX_TOKENS = 8192;
+/** A prompt cannot be longer than the model's context; bounds the charge for an answer without usage. */
+const MAX_PROMPT_TOKENS = 128_000;
+/** The upstream model list is fetched at most this often, so open routes cannot flood the upstream. */
+const MODELS_TTL = 60_000;
+const MODELS_FAILURE_TTL = 5_000;
 const KEY_TTL = 24 * 3600;
 const MAX_REPORT = 128 * 1024;
 /** Telegram takes at most 4096 characters per message. */
@@ -22,6 +28,8 @@ const CHAT_FIELDS = [
   "messages", "tools", "tool_choice", "parallel_tool_calls", "stream", "stream_options", "temperature",
   "top_p", "stop", "response_format", "presence_penalty", "frequency_penalty", "seed", "user",
 ] as const;
+/** The OpenAI transcription form fields; a form with any other field is refused. */
+const AUDIO_FIELDS = new Set(["file", "model", "language", "prompt", "response_format", "temperature"]);
 
 export type LlmConfig = ReturnType<typeof readConfig> & {
   upstreamUrl: string;
@@ -29,6 +37,8 @@ export type LlmConfig = ReturnType<typeof readConfig> & {
   upstreamModel: string;
   limitAccount: number;
   limitDemo: number;
+  /** Tokens the instance may use over its lifetime (trials); without it there is no token budget. */
+  tokenBudget?: number;
   /** Reports of the mobile app go to this Telegram chat; without it there is no report route. */
   report?: { token: string; chat: string };
   /** Trial instances: the group directory that gives the company's domains login and model access. */
@@ -51,6 +61,7 @@ export function readLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfig {
     upstreamModel: required(env, "LLM_UPSTREAM_MODEL"),
     limitAccount: positive("LLM_LIMIT_ACCOUNT"),
     limitDemo: positive("LLM_LIMIT_DEMO"),
+    tokenBudget: env.LLM_TOKEN_BUDGET?.trim() ? positive("LLM_TOKEN_BUDGET") : undefined,
     report: readReport(env),
     directory: readDirectory(env),
   };
@@ -110,8 +121,8 @@ const invalidKey = () => refuse(401, "Der Schlüssel ist unbekannt oder abgelauf
 const unavailable = () => refuse(503, "Der Dienst ist gerade nicht verfügbar.", "service_unavailable", null);
 const upstreamDown = () => refuse(502, "Das Modell ist gerade nicht erreichbar.", "upstream_error", null);
 const badRequest = (message: string) => refuse(400, message, "invalid_request_error", null);
-const remoteMedia = () => refuse(400, "Bilder und andere Medien nur als data:-URI, nie als Adresse.", "invalid_request_error", "invalid_image_url");
-const modelNotFound = () => refuse(404, `Hier gibt es nur das Modell "${MODEL}".`, "invalid_request_error", "model_not_found");
+const badContent = () => refuse(400, "Nur Text, Bilder, Audio und Dateien, Medien nur als data:-URI, nie als Adresse.", "invalid_request_error", "invalid_content");
+const modelNotFound = (model = MODEL) => refuse(404, `Hier gibt es nur das Modell "${model}".`, "invalid_request_error", "model_not_found");
 
 function limited(limit: Limit, config: LlmConfig) {
   const message = {
@@ -119,6 +130,7 @@ function limited(limit: Limit, config: LlmConfig) {
     concurrent: `Höchstens ${CONCURRENT} Anfragen gleichzeitig. Bitte warten, bis eine Antwort fertig ist.`,
     account: `Das Tageslimit von ${config.limitAccount} Anfragen für dieses Konto ist erreicht. Ab 0 Uhr UTC geht es weiter.`,
     demo: "Das Tageslimit der Demo ist erreicht. Ab 0 Uhr UTC geht es weiter.",
+    budget: "Das Token-Kontingent dieser Instanz ist aufgebraucht.",
   }[limit];
   return refuse(429, message, "rate_limit_error", "rate_limit_exceeded");
 }
@@ -142,7 +154,10 @@ async function readLimited(request: Request, max = MAX_BODY): Promise<Uint8Array
   }
 }
 
-/** Token counts from the last usage object in the tail of an answer, if any. */
+/**
+ * Token counts from the last usage object in the tail of an answer, if any. Text from the model
+ * cannot pose as one: its quotes are escaped inside a JSON string.
+ */
 function usage(text: string) {
   const last = (name: string) => [...text.matchAll(new RegExp(`"${name}":\\s*(\\d+)`, "g"))].at(-1)?.[1];
   const prompt = last("prompt_tokens");
@@ -150,28 +165,33 @@ function usage(text: string) {
   return prompt === undefined ? {} : { prompt_tokens: Number(prompt), completion_tokens: completion === undefined ? undefined : Number(completion) };
 }
 
-/**
- * True when every content is a string, null or a list of parts, and every media part
- * (image_url, video_url, audio_url, any *_url) carries a data: URI.
- * The upstream would fetch any other URL itself, from inside our network.
- */
-function inlineMediaOnly(messages: unknown) {
+const inline = (url: unknown) => typeof url === "string" && url.startsWith("data:");
+type Part = Record<string, any>;
+/** The content parts the apps send. Media only inline: the upstream would fetch a URL itself, from inside our network. */
+const PARTS: Record<string, (part: Part) => boolean> = {
+  text: (part) => typeof part.text === "string",
+  image_url: (part) => inline(typeof part.image_url === "string" ? part.image_url : part.image_url?.url),
+  input_audio: (part) => typeof part.input_audio?.data === "string",
+  // A file_id would name a file stored at the upstream under our key.
+  file: (part) => inline(part.file?.file_data) && part.file?.file_id === undefined,
+};
+
+/** True when every content is a string, null or a list of known parts, and no part has another *_url field. */
+function knownContent(messages: unknown) {
   if (!Array.isArray(messages)) return true;
   return messages.every((message) => {
     const content = (message as { content?: unknown } | null)?.content;
     if (content === undefined || content === null || typeof content === "string") return true;
     if (!Array.isArray(content)) return false;
-    return content.every((part) =>
-      Object.entries((part ?? {}) as Record<string, unknown>).every(([field, value]) => {
-        if (!field.endsWith("_url")) return true;
-        const url = typeof value === "string" ? value : (value as { url?: unknown } | null)?.url;
-        return typeof url === "string" && url.startsWith("data:");
-      }),
-    );
+    return content.every((part: Part | null) => {
+      if (!part || typeof part.type !== "string" || !Object.hasOwn(PARTS, part.type)) return false;
+      return PARTS[part.type]!(part) && Object.keys(part).every((field) => !field.endsWith("_url") || field === part.type);
+    });
   });
 }
 
-type Prepared = { body: Uint8Array<ArrayBuffer>; type: string };
+/** `charge`: the tokens counted when the answer carries no usage, e.g. when the client hangs up. */
+type Prepared = { body: Uint8Array<ArrayBuffer>; type: string; charge: number };
 
 export function createApp(
   config: LlmConfig,
@@ -201,24 +221,48 @@ export function createApp(
     return match ? redis.get(`llm:key:${sha256(match[1]!)}`) : null;
   };
 
-  const upstreamModels = async () => {
+  const fetchModels = async () => {
     const response = await fetch(`${config.upstreamUrl}/models`, { headers: upstreamAuth, signal: AbortSignal.timeout(connectTimeoutMs) });
     if (!response.ok) throw new Error("upstream models unavailable");
     const body = (await response.json()) as { data?: { id?: unknown }[] };
     return (body.data ?? []).map((model) => model.id);
   };
+  // One answer serves every caller for MODELS_TTL, one failure for MODELS_FAILURE_TTL.
+  let models: { until: number; ids: Promise<unknown[]> } | undefined;
+  const upstreamModels = () => {
+    if (!models || models.until <= Date.now()) {
+      const entry = { until: Date.now() + MODELS_TTL, ids: fetchModels() };
+      // A failure is kept briefly; callers handle it, and this catch keeps it from going unhandled.
+      entry.ids.catch(() => void (entry.until = Date.now() + MODELS_FAILURE_TTL));
+      models = entry;
+    }
+    return models.ids;
+  };
+
+  /** Adds the tokens of one answer to the instance's total. */
+  const charge = (tokens: number) =>
+    void redis.incrBy(TOKENS, tokens).catch(() => log({ event: "error", name: "token count failed" }));
 
   /** Sends one counted request upstream and streams the answer back unchanged. */
   async function forward(path: string, prepared: Prepared, acct: string, release: () => void, started: number, headerTimeoutMs: number) {
     const abort = new AbortController();
     let timer = setTimeout(() => abort.abort(), headerTimeoutMs);
     let finished = false;
+    let tail = "";
     const finish = (status: number, extra: Record<string, unknown> = {}) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       release();
       log({ event: "llm", acct, status, ms: Date.now() - started, ...extra });
+    };
+    /** Ends an answer that reached the client: counts its tokens, from usage or else the request's charge. */
+    const settle = (status: number, extra: Record<string, unknown> = {}) => {
+      if (finished) return;
+      const used = usage(tail);
+      const tokens = used.prompt_tokens === undefined ? prepared.charge : used.prompt_tokens + (used.completion_tokens ?? 0);
+      if (tokens > 0) charge(tokens);
+      finish(status, { ...used, ...extra, tokens });
     };
     let upstream: Response;
     try {
@@ -246,7 +290,6 @@ export function createApp(
     const type = upstream.headers.get("content-type") ?? "application/json";
     const reader = upstream.body.getReader();
     const decoder = new TextDecoder();
-    let tail = "";
     const body = new ReadableStream<Uint8Array>({
       async pull(controller) {
         timer = setTimeout(() => abort.abort(), idleTimeoutMs);
@@ -254,14 +297,14 @@ export function createApp(
           const chunk = await reader.read();
           clearTimeout(timer);
           if (chunk.done) {
-            finish(upstream.status, usage(tail));
+            settle(upstream.status);
             controller.close();
             return;
           }
           tail = (tail + decoder.decode(chunk.value, { stream: true })).slice(-4096);
           controller.enqueue(chunk.value);
         } catch {
-          finish(502, { broken: true });
+          settle(502, { broken: true });
           if (!type.startsWith("text/event-stream")) return controller.error(new Error("upstream stream failed"));
           const event = failure("Das Modell hat die Antwort abgebrochen.", "upstream_error", null);
           controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
@@ -269,7 +312,7 @@ export function createApp(
         }
       },
       async cancel() {
-        finish(upstream.status, { cancelled: true });
+        settle(upstream.status, { cancelled: true });
         abort.abort();
         await reader.cancel().catch(() => {});
       },
@@ -294,7 +337,7 @@ export function createApp(
     if (!subject) return done(invalidKey());
     acct = sha256(subject).slice(0, 8);
     const body = await readLimited(request);
-    if (!body) return done(refuse(413, "Die Anfrage ist größer als 12 MB.", "invalid_request_error", "request_too_large"));
+    if (!body) return done(refuse(413, "Die Anfrage ist größer als 8 MB.", "invalid_request_error", "request_too_large"));
     const prepared = await prepare(body, request.headers.get("content-type") ?? "");
     // Not instanceof: @hono/node-server replaces the global Response, so a refusal built here is no instance of it.
     if ("status" in prepared) return done(prepared);
@@ -302,7 +345,7 @@ export function createApp(
     let exceeded: Limit | null = release ? null : "concurrent";
     if (release) {
       try {
-        exceeded = await countRequest(redis, subject, now(), { account: config.limitAccount, demo: config.limitDemo });
+        exceeded = await countRequest(redis, subject, now(), { account: config.limitAccount, demo: config.limitDemo, tokenBudget: config.tokenBudget });
       } catch {
         release();
         return done(unavailable());
@@ -322,6 +365,10 @@ export function createApp(
     if (auth.identityType !== "user") return refuse(403, "Nur angemeldete Personen bekommen einen Modellschlüssel.", "invalid_request_error", "user_required");
     const key = `wd_${randomBytes(32).toString("base64url")}`;
     try {
+      if (await countKey(redis, auth.subject, now())) {
+        log({ event: "limit", acct: sha256(auth.subject).slice(0, 8), limit: "keys" });
+        return refuse(429, `Höchstens ${KEYS_PER_HOUR} Schlüssel pro Stunde.`, "rate_limit_error", "rate_limit_exceeded");
+      }
       await redis.set(`llm:key:${sha256(key)}`, auth.subject, { EX: KEY_TTL });
     } catch {
       return unavailable();
@@ -403,26 +450,45 @@ export function createApp(
       }
       if (!body || typeof body !== "object" || Array.isArray(body)) return badRequest("Die Anfrage muss ein JSON-Objekt sein.");
       if (body.model !== MODEL) return modelNotFound();
-      if (!inlineMediaOnly(body.messages)) return remoteMedia();
+      if (!knownContent(body.messages)) return badContent();
+      // Server-side tools (web search, MCP) would make the upstream fetch URLs; only the app's own functions pass.
+      if (body.tools !== undefined && !(Array.isArray(body.tools) && body.tools.every((tool) => tool?.type === "function")))
+        return badRequest("Nur Werkzeuge vom Typ function.");
       const given = body.max_completion_tokens ?? body.max_tokens;
       // Allowlist: n, best_of, min_tokens, ignore_eos and other extensions would bypass the token cap.
       const forwarded: Record<string, unknown> = {};
       for (const field of CHAT_FIELDS) if (field in body) forwarded[field] = body[field];
       forwarded.model = config.upstreamModel;
       forwarded.max_tokens = typeof given === "number" && given > 0 ? Math.min(given, MAX_TOKENS) : MAX_TOKENS;
-      return { body: new TextEncoder().encode(JSON.stringify(forwarded)), type: "application/json" };
+      // A stream carries usage only on request; the token budget needs it.
+      if (forwarded.stream === true) forwarded.stream_options = { include_usage: true };
+      // A token is at least one byte of text, so the byte count never undercounts the prompt.
+      const fallback = Math.min(raw.length, MAX_PROMPT_TOKENS) + (forwarded.max_tokens as number);
+      return { body: new TextEncoder().encode(JSON.stringify(forwarded)), type: "application/json", charge: fallback };
     }),
   );
 
   // The upstream sends headers only after the whole transcription, so the idle timeout also bounds processing.
   app.post("/v1/audio/transcriptions", (c) =>
     relay(c.req.raw, "/audio/transcriptions", idleTimeoutMs, async (body, type) => {
+      let form: FormData;
+      try {
+        form = await new Response(body, { headers: { "content-type": type } }).formData();
+      } catch {
+        return badRequest("Die Anfrage ist kein gültiges Formular.");
+      }
+      // Each field once: the body goes upstream unchanged, and an upstream may read another copy than this check.
+      const fields = [...form.keys()];
+      if (new Set(fields).size !== fields.length || !fields.every((field) => AUDIO_FIELDS.has(field)) || !(form.get("file") instanceof Blob))
+        return badRequest("Nur eine Datei und die Felder der OpenAI-Transkription.");
+      if (form.get("model") !== WHISPER) return modelNotFound(WHISPER);
       try {
         if (!(await upstreamModels()).includes(WHISPER)) return refuse(404, "Diktat ist gerade nicht verfügbar.", "invalid_request_error", "model_not_found");
       } catch {
         return upstreamDown();
       }
-      return { body, type };
+      // Transcriptions are request-limited; they carry no token usage.
+      return { body, type, charge: 0 };
     }),
   );
 

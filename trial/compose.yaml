@@ -6,20 +6,28 @@
 #
 # Weldall's version must match the server source pinned in ../compose.yaml: the bootstrap
 # image carries that version's database schema.
+# Every image is pinned by digest, so a moved tag cannot change a running or new instance.
 x-images:
-  weldall: &weldall-image docker.io/seibertgroup/weldall:0.13.0
-  node: &node-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-node:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}
-  bootstrap: &bootstrap-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-bootstrap:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}
+  weldall: &weldall-image docker.io/seibertgroup/weldall:0.13.0@sha256:eb3012c3921f79279453644e934621788643bd52acbc6ed13d1df314f22b2524
+  node: &node-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-node:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}@${DEMO_NODE_DIGEST:?Set the sha256 digest of the node image}
+  bootstrap: &bootstrap-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-bootstrap:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}@${DEMO_BOOTSTRAP_DIGEST:?Set the sha256 digest of the bootstrap image}
 # Flat host names below one domain, because the edge certificate covers one level.
 x-origins:
   weldall: &weldall-origin https://${TRIAL_PREFIX:?Required}.${TRIAL_DOMAIN:?Required}
   llm: &llm-origin https://${TRIAL_PREFIX:?Required}-llm.${TRIAL_DOMAIN:?Required}
+# Limits per container, so one instance cannot starve the others on the shared worker. Idle, the
+# whole instance uses about 250 MiB; the limits leave room for load, AOF rewrites and migrations.
+x-small: &small
+  mem_limit: 512m
+  cpus: 0.5
+  pids_limit: 128
 x-database-url: &database-url postgresql://weldall:${POSTGRES_PASSWORD:?Required}@postgres:5432/weldall
 
 services:
   postgres:
-    image: postgres:16.13-bookworm
+    image: postgres:16.13-bookworm@sha256:472efd9a66f2b2f1a5aeb18b28de74332e6ef88c2b93a1a5d812fb6db67a5f60
     restart: unless-stopped
+    <<: *small
     environment:
       POSTGRES_DB: weldall
       POSTGRES_USER: weldall
@@ -33,8 +41,9 @@ services:
       retries: 30
 
   redis:
-    image: redis:7.4.8-bookworm
+    image: redis:7.4.8-bookworm@sha256:3e0669e42d4fe421c9dea0ba5fbc04d336b80b4f32a6c7d25bee3a1d089288a1
     restart: unless-stopped
+    <<: *small
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Required}
     # Always fsync accepted proofs and model keys. Eviction or lost AOF would allow replay.
@@ -55,6 +64,9 @@ services:
   weldall:
     image: *weldall-image
     restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1
+    pids_limit: 256
     depends_on:
       postgres:
         condition: service_healthy
@@ -78,6 +90,32 @@ services:
       WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}
       LOG_LEVEL: INFO
     expose: ["3000"]
+    # Own Traefik routers above Coolify's generated one (see trial/README.md, Edge): security
+    # headers on every answer, and a rate limit on starting a login, whose open attempts Weldall
+    # caps per instance (token refresh and sessions stay unlimited). Names carry the prefix:
+    # Traefik's names are global on the shared worker.
+    # No CSP or referrer policy here: Traefik replaces the app's own (the avatar route's sandbox
+    # CSP, no-referrer on /login/complete); the browser default referrer policy applies.
+    labels:
+      - traefik.http.routers.${TRIAL_PREFIX}-web.rule=Host(`${TRIAL_PREFIX}.${TRIAL_DOMAIN}`)
+      - traefik.http.routers.${TRIAL_PREFIX}-web.priority=1000
+      - traefik.http.routers.${TRIAL_PREFIX}-web.entrypoints=http
+      - traefik.http.routers.${TRIAL_PREFIX}-web.service=${TRIAL_PREFIX}-web
+      - traefik.http.routers.${TRIAL_PREFIX}-web.middlewares=${TRIAL_PREFIX}-web-headers,${TRIAL_PREFIX}-gzip
+      - traefik.http.routers.${TRIAL_PREFIX}-auth.rule=Host(`${TRIAL_PREFIX}.${TRIAL_DOMAIN}`) && PathPrefix(`/api/auth/oidc/`)
+      - traefik.http.routers.${TRIAL_PREFIX}-auth.priority=1001
+      - traefik.http.routers.${TRIAL_PREFIX}-auth.entrypoints=http
+      - traefik.http.routers.${TRIAL_PREFIX}-auth.service=${TRIAL_PREFIX}-web
+      - traefik.http.routers.${TRIAL_PREFIX}-auth.middlewares=${TRIAL_PREFIX}-web-headers,${TRIAL_PREFIX}-auth-limit
+      - traefik.http.services.${TRIAL_PREFIX}-web.loadbalancer.server.port=3000
+      - traefik.http.middlewares.${TRIAL_PREFIX}-gzip.compress=true
+      - traefik.http.middlewares.${TRIAL_PREFIX}-web-headers.headers.forcestsheader=true
+      - traefik.http.middlewares.${TRIAL_PREFIX}-web-headers.headers.stsseconds=31536000
+      - traefik.http.middlewares.${TRIAL_PREFIX}-web-headers.headers.contenttypenosniff=true
+      - traefik.http.middlewares.${TRIAL_PREFIX}-web-headers.headers.framedeny=true
+      - traefik.http.middlewares.${TRIAL_PREFIX}-auth-limit.ratelimit.average=5
+      - traefik.http.middlewares.${TRIAL_PREFIX}-auth-limit.ratelimit.burst=50
+      - traefik.http.middlewares.${TRIAL_PREFIX}-auth-limit.ratelimit.sourcecriterion.ipstrategy.depth=1
     healthcheck:
       test:
         [
@@ -97,6 +135,7 @@ services:
     image: *node-image
     command: [llm]
     restart: unless-stopped
+    <<: *small
     depends_on:
       redis:
         condition: service_healthy
@@ -111,11 +150,34 @@ services:
       LLM_UPSTREAM_MODEL: ${LLM_UPSTREAM_MODEL:-deepseek-v4-flash}
       LLM_LIMIT_ACCOUNT: ${LLM_LIMIT_ACCOUNT:-1000}
       LLM_LIMIT_DEMO: ${LLM_LIMIT_DEMO:-3000}
+      # Below the instance's SeibertGPT quota, so the relay refuses before SeibertGPT does.
+      LLM_TOKEN_BUDGET: ${LLM_TOKEN_BUDGET:-8000000}
       # Group directory for Weldall: every address of the company's domains gets login and models.
       LLM_DIRECTORY_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
       LLM_DIRECTORY_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}
       REDIS_URL: redis://:${REDIS_PASSWORD:?Required}@redis:6379/0
     expose: ["3006"]
+    # Like weldall's: headers, and a rate limit on key issuance (the relay also caps keys per person).
+    labels:
+      - traefik.http.routers.${TRIAL_PREFIX}-llm.rule=Host(`${TRIAL_PREFIX}-llm.${TRIAL_DOMAIN}`)
+      - traefik.http.routers.${TRIAL_PREFIX}-llm.priority=1000
+      - traefik.http.routers.${TRIAL_PREFIX}-llm.entrypoints=http
+      - traefik.http.routers.${TRIAL_PREFIX}-llm.service=${TRIAL_PREFIX}-llm
+      - traefik.http.routers.${TRIAL_PREFIX}-llm.middlewares=${TRIAL_PREFIX}-llm-headers
+      - traefik.http.routers.${TRIAL_PREFIX}-llm-key.rule=Host(`${TRIAL_PREFIX}-llm.${TRIAL_DOMAIN}`) && Path(`/launcher/v1/weldall/key`)
+      - traefik.http.routers.${TRIAL_PREFIX}-llm-key.priority=1001
+      - traefik.http.routers.${TRIAL_PREFIX}-llm-key.entrypoints=http
+      - traefik.http.routers.${TRIAL_PREFIX}-llm-key.service=${TRIAL_PREFIX}-llm
+      - traefik.http.routers.${TRIAL_PREFIX}-llm-key.middlewares=${TRIAL_PREFIX}-llm-headers,${TRIAL_PREFIX}-key-limit
+      - traefik.http.services.${TRIAL_PREFIX}-llm.loadbalancer.server.port=3006
+      - traefik.http.middlewares.${TRIAL_PREFIX}-llm-headers.headers.forcestsheader=true
+      - traefik.http.middlewares.${TRIAL_PREFIX}-llm-headers.headers.stsseconds=31536000
+      - traefik.http.middlewares.${TRIAL_PREFIX}-llm-headers.headers.contenttypenosniff=true
+      - traefik.http.middlewares.${TRIAL_PREFIX}-llm-headers.headers.referrerpolicy=no-referrer
+      - traefik.http.middlewares.${TRIAL_PREFIX}-llm-headers.headers.framedeny=true
+      - traefik.http.middlewares.${TRIAL_PREFIX}-key-limit.ratelimit.average=1
+      - traefik.http.middlewares.${TRIAL_PREFIX}-key-limit.ratelimit.burst=20
+      - traefik.http.middlewares.${TRIAL_PREFIX}-key-limit.ratelimit.sourcecriterion.ipstrategy.depth=1
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3006/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s
@@ -129,6 +191,7 @@ services:
     image: *bootstrap-image
     command: [node, bootstrap/run.mjs, trial]
     restart: "no"
+    <<: *small
     depends_on:
       weldall:
         condition: service_healthy
