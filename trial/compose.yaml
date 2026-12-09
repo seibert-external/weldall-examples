@@ -190,11 +190,11 @@ services:
       retries: 12
 
   # Product events to PostHog, each sent once: event names and counts, never content or people.
-  # Without POSTHOG_API_KEY it exits at once with 0, which on-failure does not restart.
+  # Without POSTHOG_API_KEY it idles and sends nothing.
   reporter:
     image: *node-image
     command: [reporter]
-    restart: on-failure
+    restart: unless-stopped
     <<: *small
     depends_on:
       weldall:

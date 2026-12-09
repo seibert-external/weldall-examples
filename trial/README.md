@@ -107,9 +107,9 @@ content, emails or person ids. Sent events are remembered in Redis.
 | `weldall_trial_second_user` | A second person signed in, property `users` |
 | `weldall_trial_first_model_call` | The relay counted the first tokens (`llm:tokens`) |
 | `weldall_trial_connector_connected` | The first connection, property `connector_type` (the connector's provider type) |
-| `weldall_trial_desktop_connected` | The first desktop sign-in (`OAuthDeviceRefreshBinding` row) |
+| `weldall_trial_desktop_connected` | The first sign-in with the desktop app or the CLI (`OAuthDeviceRefreshBinding` row; both use the client `weldall-cli`) |
 
-Without `POSTHOG_API_KEY` the reporter exits at once and stays down. With the key but without
+Without `POSTHOG_API_KEY` the reporter idles and sends nothing. With the key but without
 `POSTHOG_HOST` or `TRIAL_ID` it fails at the start, naming the variable, and keeps restarting.
 
 ## Variables

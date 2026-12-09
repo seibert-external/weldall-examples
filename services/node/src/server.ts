@@ -21,11 +21,13 @@ const SERVICES = {
 } as const;
 
 const name = process.argv[2] as keyof typeof SERVICES | "reporter";
-// The trial's event reporter has no port. Without POSTHOG_API_KEY it exits at once and stays down.
+// The trial's event reporter has no port. Without POSTHOG_API_KEY it idles: an exit would make
+// `restart: unless-stopped` restart it in a loop.
 const reporter = name === "reporter" ? readReporterConfig() : undefined;
 if (name === "reporter" && !reporter) {
   console.log("Reporter disabled: POSTHOG_API_KEY is not set");
-  process.exit(0);
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(0));
+  await new Promise(() => setInterval(() => {}, 2 ** 31 - 1));
 }
 if (!reporter && !Object.hasOwn(SERVICES, name)) throw new Error(`Usage: server.js ${Object.keys(SERVICES).join("|")}|reporter`);
 
