@@ -13,7 +13,8 @@ const WHISPER = "whisper-large-v3-turbo";
 const SCOPE = "llm-proxy:key";
 /** Room for inline screenshots and a few minutes of dictation; bounds the relay's memory per request. */
 const MAX_BODY = 8 * 1024 * 1024;
-const MAX_TOKENS = 8192;
+/** Room for long reasoning before the answer; the upstream allows far more. LLM_MAX_TOKENS overrides it. */
+const MAX_TOKENS = 32768;
 /** A prompt cannot be longer than the model's context; bounds the charge for an answer without usage. */
 const MAX_PROMPT_TOKENS = 128_000;
 /** The upstream model list is fetched at most this often, so open routes cannot flood the upstream. */
@@ -37,6 +38,8 @@ export type LlmConfig = ReturnType<typeof readConfig> & {
   upstreamModel: string;
   limitAccount: number;
   limitDemo: number;
+  /** Upper bound for max_tokens of one answer. */
+  maxTokens: number;
   /** Tokens the instance may use over its lifetime (trials); without it there is no token budget. */
   tokenBudget?: number;
   /** Reports of the mobile app go to this Telegram chat; without it there is no report route. */
@@ -61,6 +64,7 @@ export function readLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfig {
     upstreamModel: required(env, "LLM_UPSTREAM_MODEL"),
     limitAccount: positive("LLM_LIMIT_ACCOUNT"),
     limitDemo: positive("LLM_LIMIT_DEMO"),
+    maxTokens: env.LLM_MAX_TOKENS?.trim() ? positive("LLM_MAX_TOKENS") : MAX_TOKENS,
     tokenBudget: env.LLM_TOKEN_BUDGET?.trim() ? positive("LLM_TOKEN_BUDGET") : undefined,
     report: readReport(env),
     directory: readDirectory(env),
@@ -459,7 +463,7 @@ export function createApp(
       const forwarded: Record<string, unknown> = {};
       for (const field of CHAT_FIELDS) if (field in body) forwarded[field] = body[field];
       forwarded.model = config.upstreamModel;
-      forwarded.max_tokens = typeof given === "number" && given > 0 ? Math.min(given, MAX_TOKENS) : MAX_TOKENS;
+      forwarded.max_tokens = typeof given === "number" && given > 0 ? Math.min(given, config.maxTokens) : config.maxTokens;
       // A stream carries usage only on request; the token budget needs it.
       if (forwarded.stream === true) forwarded.stream_options = { include_usage: true };
       // A token is at least one byte of text, so the byte count never undercounts the prompt.

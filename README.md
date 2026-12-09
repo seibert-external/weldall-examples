@@ -135,6 +135,7 @@ npx github:seibert-external/weldall-app-devhost --target http://localhost:4101/d
    format. The model relay `llm` also needs `LLM_UPSTREAM_KEY` as a runtime variable in
    Coolify; it never goes into a file in git, and the relay does not start without it.
    `LLM_REPORT_TELEGRAM_TOKEN` and `LLM_REPORT_TELEGRAM_CHAT` (runtime, optional) turn on the report route.
+   `LLM_MAX_TOKENS` (optional, default `32768`) caps the tokens of one answer, reasoning included.
 3. Deploy `compose.yaml`. In Coolify: build pack *Docker Compose*, compose location `/compose.yaml`,
    domains on `weldall:3000`, `contracts:3001`, `crm:8000`, `tickets:3003`, `wiki:3004`,
    `mail:8000`, `praxis:3005`, `llm:3006` and `dex:5556` (host `weldall-demo-login.public.seibert.diy`). `postgres`, `redis` and `bootstrap` belong to this Compose project; they need neither

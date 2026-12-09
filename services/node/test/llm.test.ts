@@ -123,6 +123,7 @@ async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number; 
       upstreamModel: "deepseek-v4-flash",
       limitAccount: 1000,
       limitDemo: 3000,
+      maxTokens: 32768,
       tokenBudget: overrides.tokenBudget,
       ...(overrides.report === false ? {} : { report: { token: BOT_TOKEN, chat: "4711" } }),
     },
@@ -258,21 +259,21 @@ test("chat: unknown or expired key 401 invalid_api_key, other model 404", async 
   assert.equal(seen.length, 0);
 });
 
-test("chat: model replaced, max_tokens clamped to 8192, upstream key used", async () => {
+test("chat: model replaced, max_tokens clamped to 32768, upstream key used", async () => {
   const { chat, mintKey } = await setup();
   const key = await mintKey();
   const big = await chat(key, { model: "weldall-demo", messages: [], max_tokens: 100000 });
   assert.equal(big.status, 200);
   assert.deepEqual(JSON.parse(await read(big)), completion);
-  assert.equal(lastSeen().max_tokens, 8192);
+  assert.equal(lastSeen().max_tokens, 32768);
   assert.equal(lastSeen().model, "deepseek-v4-flash");
   assert.equal(seen.at(-1)!.headers.authorization, `Bearer ${UPSTREAM_KEY}`);
   await read(await chat(key, { model: "weldall-demo", messages: [] }));
-  assert.equal(lastSeen().max_tokens, 8192);
+  assert.equal(lastSeen().max_tokens, 32768);
   await read(await chat(key, { model: "weldall-demo", messages: [], max_tokens: 100 }));
   assert.equal(lastSeen().max_tokens, 100);
   await read(await chat(key, { model: "weldall-demo", messages: [], max_completion_tokens: 100000, n: 50 }));
-  assert.equal(lastSeen().max_tokens, 8192);
+  assert.equal(lastSeen().max_tokens, 32768);
   assert.equal(lastSeen().max_completion_tokens, undefined);
   assert.equal(lastSeen().n, undefined);
 });
@@ -808,6 +809,9 @@ test("config: an empty variable stops the start with its name, never a value", (
   assert.throws(() => readLlmConfig({ ...env, LLM_LIMIT_DEMO: "lots" }), (e: Error) => e.message.includes("LLM_LIMIT_DEMO") && !e.message.includes("lots"));
   assert.equal(config.report, undefined);
   assert.equal(config.tokenBudget, undefined);
+  assert.equal(config.maxTokens, 32768);
+  assert.equal(readLlmConfig({ ...env, LLM_MAX_TOKENS: "65536" }).maxTokens, 65536);
+  assert.throws(() => readLlmConfig({ ...env, LLM_MAX_TOKENS: "0" }), /LLM_MAX_TOKENS/);
   assert.equal(readLlmConfig({ ...env, LLM_TOKEN_BUDGET: "8000000" }).tokenBudget, 8_000_000);
   assert.throws(() => readLlmConfig({ ...env, LLM_TOKEN_BUDGET: "0" }), /LLM_TOKEN_BUDGET/);
   assert.deepEqual(readLlmConfig({ ...env, LLM_REPORT_TELEGRAM_TOKEN: BOT_TOKEN, LLM_REPORT_TELEGRAM_CHAT: "4711" }).report, { token: BOT_TOKEN, chat: "4711" });
