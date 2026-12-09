@@ -93,7 +93,9 @@ Instances of different companies share one Coolify worker and its Traefik.
 - **Model budget.** The relay counts tokens from the upstream's `usage` against
   `LLM_TOKEN_BUDGET` over the instance's lifetime and refuses once it is used up. An answer
   without usage (the client hung up) counts its request size and `max_tokens`. Requests already
-  running when the budget runs out still finish, so it can overshoot by those.
+  running when the budget runs out still finish, so it can overshoot by those. The same tokens
+  also count per person and UTC day against `LLM_TOKEN_LIMIT_ACCOUNT_DAY`, so one person cannot
+  use up the budget for everyone in one day.
 
 ## Product events
 
@@ -136,6 +138,7 @@ Build-time: none. All variables are runtime variables.
 | `LLM_LIMIT_ACCOUNT` | no | default `1000` | Requests per person per UTC day |
 | `LLM_LIMIT_DEMO` | no | default `3000` | Requests per instance per UTC day |
 | `LLM_TOKEN_BUDGET` | no | default `8000000` | Tokens the instance may use over its lifetime; keep it below the SeibertGPT quota of `LLM_UPSTREAM_KEY` |
+| `LLM_TOKEN_LIMIT_ACCOUNT_DAY` | no | default a quarter of `LLM_TOKEN_BUDGET` | Tokens per person per UTC day |
 | `POSTHOG_API_KEY` | no | provisioning, optional | PostHog project key for the [product events](#product-events); empty turns them off |
 | `POSTHOG_HOST` | no | provisioning, optional | PostHog host, e.g. `https://eu.i.posthog.com`; required with the key |
 | `TRIAL_ID` | no | provisioning, optional | The control app's trial id; events go to distinct id `weldall-trial:<TRIAL_ID>`; required with the key |

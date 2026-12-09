@@ -106,7 +106,7 @@ function fakeRedis() {
   };
 }
 
-async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number; report?: boolean; tokenBudget?: number } = {}) {
+async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number; report?: boolean; tokenBudget?: number; tokenAccount?: number } = {}) {
   handler = ok;
   telegram = telegramOk;
   seen = [];
@@ -125,6 +125,7 @@ async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number; 
       limitDemo: 3000,
       maxTokens: 32768,
       tokenBudget: overrides.tokenBudget,
+      tokenAccount: overrides.tokenAccount,
       ...(overrides.report === false ? {} : { report: { token: BOT_TOKEN, chat: "4711" } }),
     },
     inMemory({ suppressWarning: true }),
@@ -639,6 +640,22 @@ test("token budget: an answer without usage is charged its prompt bytes and max_
   assert.equal(redis.values.get("llm:tokens"), "57");
 });
 
+test("token limit per account: tokens count per person and UTC day; at the limit only that person is refused", async () => {
+  const { chat, mintKey, redis } = await setup({ tokenAccount: 10 });
+  const key = await mintKey();
+  await read(await chat(key));
+  assert.equal(redis.values.get(`llm:tokens:${DAY}:user-1`), "6", "5 prompt + 1 completion");
+  assert.equal(redis.ttl.get(`llm:tokens:${DAY}:user-1`), 48 * 3600);
+  await read(await chat(key));
+  const refused = await chat(key);
+  assert.equal(refused.status, 429);
+  assert.match(JSON.parse(await read(refused)).error.message, /10 Tokens/);
+  assert.equal(redis.values.get(`llm:day:${DAY}`), "2", "a refused request does not count");
+  const other = await chat(await mintKey("user-2"));
+  assert.equal(other.status, 200);
+  await read(other);
+});
+
 test("token budget: without LLM_TOKEN_BUDGET there is none", async () => {
   const { chat, mintKey, redis } = await setup();
   const key = await mintKey();
@@ -814,6 +831,10 @@ test("config: an empty variable stops the start with its name, never a value", (
   assert.throws(() => readLlmConfig({ ...env, LLM_MAX_TOKENS: "0" }), /LLM_MAX_TOKENS/);
   assert.equal(readLlmConfig({ ...env, LLM_TOKEN_BUDGET: "8000000" }).tokenBudget, 8_000_000);
   assert.throws(() => readLlmConfig({ ...env, LLM_TOKEN_BUDGET: "0" }), /LLM_TOKEN_BUDGET/);
+  assert.equal(config.tokenAccount, undefined);
+  assert.equal(readLlmConfig({ ...env, LLM_TOKEN_BUDGET: "8000000" }).tokenAccount, 2_000_000, "a quarter of the budget");
+  assert.equal(readLlmConfig({ ...env, LLM_TOKEN_BUDGET: "8000000", LLM_TOKEN_LIMIT_ACCOUNT_DAY: "500000" }).tokenAccount, 500_000);
+  assert.throws(() => readLlmConfig({ ...env, LLM_TOKEN_LIMIT_ACCOUNT_DAY: "0" }), /LLM_TOKEN_LIMIT_ACCOUNT_DAY/);
   assert.deepEqual(readLlmConfig({ ...env, LLM_REPORT_TELEGRAM_TOKEN: BOT_TOKEN, LLM_REPORT_TELEGRAM_CHAT: "4711" }).report, { token: BOT_TOKEN, chat: "4711" });
   assert.throws(() => readLlmConfig({ ...env, LLM_REPORT_TELEGRAM_TOKEN: BOT_TOKEN }), (e: Error) => e.message.includes("LLM_REPORT_TELEGRAM_CHAT") && !e.message.includes(BOT_TOKEN));
   assert.throws(() => readLlmConfig({ ...env, LLM_REPORT_TELEGRAM_CHAT: "4711" }), /LLM_REPORT_TELEGRAM_TOKEN/);
