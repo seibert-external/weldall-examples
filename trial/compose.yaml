@@ -94,9 +94,7 @@ services:
     # headers on every answer, and a rate limit on starting a login, whose open attempts Weldall
     # caps per instance (token refresh and sessions stay unlimited). Names carry the prefix:
     # Traefik's names are global on the shared worker.
-    # The routers sit on both entry points; TRIAL_TRAEFIK_TLS decides which one they serve (TLS
-    # routers only take TLS connections, plain routers only plain ones). TRIAL_EDGE_HOPS is the
-    # number of proxies in front of Traefik; 0 counts Traefik's own peer address.
+    # TRIAL_TRAEFIK_TLS and TRIAL_EDGE_HOPS: see trial/README.md (Edge, Variables).
     # No CSP or referrer policy here: Traefik replaces the app's own (the avatar route's sandbox
     # CSP, no-referrer on /login/complete); the browser default referrer policy applies.
     labels:

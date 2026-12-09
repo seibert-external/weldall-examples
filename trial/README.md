@@ -52,8 +52,7 @@ issuer through OIDC discovery first; an issuer it cannot discover stops the star
      `TRIAL_EDGE_HOPS=1`.
    - **Traefik on the internet**: Coolify domains `https://<host>:<port>`, so Coolify's routers
      request the certificates (the server's resolver, `letsencrypt` by default) and redirect
-     `http` to `https`. `TRIAL_TRAEFIK_TLS=true`, `TRIAL_EDGE_HOPS=0`. Each host gets its own
-     certificate, two per instance.
+     `http` to `https`. `TRIAL_TRAEFIK_TLS=true`, `TRIAL_EDGE_HOPS=0`.
 
 4. Register `https://<p>.<d>/api/auth/callback/00000000-0000-4000-8000-000000000001` (or a
    wildcard covering it) with the OIDC client. The admin signs in at `https://<p>.<d>`.
