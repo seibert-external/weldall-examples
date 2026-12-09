@@ -255,7 +255,7 @@ test("trial compose: server matches the pinned source and every variable is docu
   assert.equal(/dex|caddy/i.test(trial.replace(/^\s*#.*$/gm, "")), false);
   // No demo company: Weldall, the relay and what they need.
   const services = [...trial.split(/^services:$/m)[1].split(/^volumes:$/m)[0].matchAll(/^  ([a-z]+):$/gm)].map((x) => x[1]);
-  assert.deepEqual(services, ["postgres", "redis", "weldall", "llm", "bootstrap"]);
+  assert.deepEqual(services, ["postgres", "redis", "weldall", "llm", "reporter", "bootstrap"]);
   assert.match(trial, /command: \[node, bootstrap\/run\.mjs, trial\]/);
   // The relay's directory serves exactly the domains the login provider admits.
   assert.ok(trial.includes("LLM_DIRECTORY_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}"));

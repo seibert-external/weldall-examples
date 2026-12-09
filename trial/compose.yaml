@@ -189,6 +189,25 @@ services:
       timeout: 5s
       retries: 12
 
+  # Product events to PostHog, each sent once: event names and counts, never content or people.
+  # Without POSTHOG_API_KEY it idles and sends nothing.
+  reporter:
+    image: *node-image
+    command: [reporter]
+    restart: unless-stopped
+    <<: *small
+    depends_on:
+      weldall:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      POSTGRES_URL: *database-url
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Required}@redis:6379/0
+      POSTHOG_API_KEY: ${POSTHOG_API_KEY:-}
+      POSTHOG_HOST: ${POSTHOG_HOST:-}
+      TRIAL_ID: ${TRIAL_ID:-}
+
   # Registers the relay in Weldall and, once, its directory with the group `company` (weldall:login,
   # llm-proxy:key) and the desktop app's default client policy (provider weldall, model weldall-demo,
   # key route on llm).

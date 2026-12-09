@@ -1,9 +1,9 @@
 # Trial instance
 
 `trial/compose.yaml` runs one Weldall trial for one company: the Weldall server with the company's
-own login, the model relay `llm`, PostgreSQL, Redis and the bootstrap job. There is no demo company;
-the tester connects the company's own systems in Weldall (for example Atlassian through MCP). The
-public demo shows the demo company. The trial differs from the demo in `../compose.yaml`:
+own login, the model relay `llm`, PostgreSQL, Redis, the bootstrap job and the optional event
+reporter `reporter`. There is no demo company; the tester connects the company's own systems in
+Weldall (for example Atlassian through MCP). The public demo shows the demo company. The trial differs from the demo in `../compose.yaml`:
 
 - Nothing is built on deploy. Weldall comes from `seibertgroup/weldall`, the relay and the bootstrap
   job from the operator's own registry: build the two images from this repository's Dockerfiles (see
@@ -95,6 +95,23 @@ Instances of different companies share one Coolify worker and its Traefik.
   without usage (the client hung up) counts its request size and `max_tokens`. Requests already
   running when the budget runs out still finish, so it can overshoot by those.
 
+## Product events
+
+The `reporter` service checks the instance every five minutes, read-only, and sends each of these
+events once to PostHog, without person profiles. They carry event names and counts only, never
+content, emails or person ids. Sent events are remembered in Redis.
+
+| Event | When |
+|---|---|
+| `weldall_trial_first_login` | Someone signed in (an `Account` row; the installed admin's `User` row exists before), property `users` |
+| `weldall_trial_second_user` | A second person signed in, property `users` |
+| `weldall_trial_first_model_call` | The relay counted the first tokens (`llm:tokens`) |
+| `weldall_trial_connector_connected` | The first connection, property `connector_type` (the connector's provider type) |
+| `weldall_trial_desktop_connected` | The first sign-in with the desktop app or the CLI (`OAuthDeviceRefreshBinding` row; both use the client `weldall-cli`) |
+
+Without `POSTHOG_API_KEY` the reporter idles and sends nothing. With the key but without
+`POSTHOG_HOST` or `TRIAL_ID` it fails at the start, naming the variable, and keeps restarting.
+
 ## Variables
 
 Build-time: none. All variables are runtime variables.
@@ -119,6 +136,9 @@ Build-time: none. All variables are runtime variables.
 | `LLM_LIMIT_ACCOUNT` | no | default `1000` | Requests per person per UTC day |
 | `LLM_LIMIT_DEMO` | no | default `3000` | Requests per instance per UTC day |
 | `LLM_TOKEN_BUDGET` | no | default `8000000` | Tokens the instance may use over its lifetime; keep it below the SeibertGPT quota of `LLM_UPSTREAM_KEY` |
+| `POSTHOG_API_KEY` | no | provisioning, optional | PostHog project key for the [product events](#product-events); empty turns them off |
+| `POSTHOG_HOST` | no | provisioning, optional | PostHog host, e.g. `https://eu.i.posthog.com`; required with the key |
+| `TRIAL_ID` | no | provisioning, optional | The control app's trial id; events go to distinct id `weldall-trial:<TRIAL_ID>`; required with the key |
 | `POSTGRES_PASSWORD` | yes | `generate-env.mjs` | Database password |
 | `REDIS_PASSWORD` | yes | `generate-env.mjs` | Redis password |
 | `BETTER_AUTH_SECRET` | yes | `generate-env.mjs` | Session secret |
