@@ -5,6 +5,7 @@ import { createApp as contracts } from "./contracts/app.js";
 import { createApp as crm } from "./crm/app.js";
 import { createApp as llm, readLlmConfig } from "./llm/app.js";
 import { createApp as praxis } from "./praxis/app.js";
+import { readReporterConfig, startReporter } from "./reporter/report.js";
 import { readConfig, required } from "./shared/config.js";
 import { replayStore } from "./shared/replay.js";
 import { createApp as tickets } from "./tickets/app.js";
@@ -19,9 +20,14 @@ const SERVICES = {
   llm: { port: 3006 },
 } as const;
 
-const name = process.argv[2] as keyof typeof SERVICES;
-const service = SERVICES[name];
-if (!service) throw new Error(`Usage: server.js ${Object.keys(SERVICES).join("|")}`);
+const name = process.argv[2] as keyof typeof SERVICES | "reporter";
+// The trial's event reporter has no port. Without POSTHOG_API_KEY it exits at once and stays down.
+const reporter = name === "reporter" ? readReporterConfig() : undefined;
+if (name === "reporter" && !reporter) {
+  console.log("Reporter disabled: POSTHOG_API_KEY is not set");
+  process.exit(0);
+}
+if (!reporter && !Object.hasOwn(SERVICES, name)) throw new Error(`Usage: server.js ${Object.keys(SERVICES).join("|")}|reporter`);
 
 const redis = createClient({
   url: required(process.env, "REDIS_URL"),
@@ -29,19 +35,27 @@ const redis = createClient({
   commandOptions: { timeout: 3000 },
   socket: { connectTimeout: 3000 },
 });
-redis.on("error", () => console.error("Replay storage connection error"));
+redis.on("error", () => console.error("Redis connection error"));
 await redis.connect();
-// The model relay keeps keys and counters in Redis, so it gets the client itself.
-const app =
-  "create" in service
-    ? service.create(readConfig(name.toUpperCase()), replayStore(redis, name), () => redis.ping())
-    : llm(readLlmConfig(), replayStore(redis, name), redis);
-const server = serve({ fetch: app.fetch, hostname: "0.0.0.0", port: service.port });
+const close = reporter
+  ? startReporter(reporter, required(process.env, "POSTGRES_URL"), redis)
+  : startService(name as keyof typeof SERVICES);
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () =>
-    server.close(() => {
+    close(() => {
       redis.destroy();
       process.exit(0);
     }),
   );
+}
+
+function startService(name: keyof typeof SERVICES) {
+  const service = SERVICES[name];
+  // The model relay keeps keys and counters in Redis, so it gets the client itself.
+  const app =
+    "create" in service
+      ? service.create(readConfig(name.toUpperCase()), replayStore(redis, name), () => redis.ping())
+      : llm(readLlmConfig(), replayStore(redis, name), redis);
+  const server = serve({ fetch: app.fetch, hostname: "0.0.0.0", port: service.port });
+  return (done: () => void) => void server.close(done);
 }
