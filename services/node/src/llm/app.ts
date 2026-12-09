@@ -6,7 +6,7 @@ import { z } from "zod";
 import { readConfig, required } from "../shared/config.js";
 import { canonicalFetch, type Env } from "../shared/service.js";
 import { type Directory, readDirectory, registerDirectory } from "./directory.js";
-import { CONCURRENT, concurrency, countKey, countReport, countRequest, KEYS_PER_HOUR, type Limit, PER_MINUTE, REPORTS_PER_DAY, type RedisLike, TOKENS } from "./limits.js";
+import { CONCURRENT, chargeTokens, concurrency, countKey, countReport, countRequest, KEYS_PER_HOUR, type Limit, PER_MINUTE, REPORTS_PER_DAY, type RedisLike } from "./limits.js";
 
 export const MODEL = "weldall-demo";
 const WHISPER = "whisper-large-v3-turbo";
@@ -42,6 +42,8 @@ export type LlmConfig = ReturnType<typeof readConfig> & {
   maxTokens: number;
   /** Tokens the instance may use over its lifetime (trials); without it there is no token budget. */
   tokenBudget?: number;
+  /** Tokens one account may use per UTC day; defaults to a quarter of tokenBudget, without either there is none. */
+  tokenAccount?: number;
   /** Reports of the mobile app go to this Telegram chat; without it there is no report route. */
   report?: { token: string; chat: string };
   /** Trial instances: the group directory that gives the company's domains login and model access. */
@@ -57,6 +59,7 @@ export function readLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfig {
   };
   const upstreamUrl = required(env, "LLM_UPSTREAM_URL").replace(/\/+$/, "");
   if (!URL.canParse(upstreamUrl)) throw new Error("LLM_UPSTREAM_URL must be a URL");
+  const tokenBudget = env.LLM_TOKEN_BUDGET?.trim() ? positive("LLM_TOKEN_BUDGET") : undefined;
   return {
     ...readConfig("LLM", env),
     upstreamUrl,
@@ -65,7 +68,8 @@ export function readLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfig {
     limitAccount: positive("LLM_LIMIT_ACCOUNT"),
     limitDemo: positive("LLM_LIMIT_DEMO"),
     maxTokens: env.LLM_MAX_TOKENS?.trim() ? positive("LLM_MAX_TOKENS") : MAX_TOKENS,
-    tokenBudget: env.LLM_TOKEN_BUDGET?.trim() ? positive("LLM_TOKEN_BUDGET") : undefined,
+    tokenBudget,
+    tokenAccount: env.LLM_TOKEN_LIMIT_ACCOUNT_DAY?.trim() ? positive("LLM_TOKEN_LIMIT_ACCOUNT_DAY") : tokenBudget && Math.ceil(tokenBudget / 4),
     report: readReport(env),
     directory: readDirectory(env),
   };
@@ -133,6 +137,7 @@ function limited(limit: Limit, config: LlmConfig) {
     minute: `Höchstens ${PER_MINUTE} Anfragen pro Minute. Bitte kurz warten.`,
     concurrent: `Höchstens ${CONCURRENT} Anfragen gleichzeitig. Bitte warten, bis eine Antwort fertig ist.`,
     account: `Das Tageslimit von ${config.limitAccount} Anfragen für dieses Konto ist erreicht. Ab 0 Uhr UTC geht es weiter.`,
+    tokens: `Das Tageslimit von ${config.tokenAccount} Tokens für dieses Konto ist erreicht. Ab 0 Uhr UTC geht es weiter.`,
     demo: "Das Tageslimit der Demo ist erreicht. Ab 0 Uhr UTC geht es weiter.",
     budget: "Das Token-Kontingent dieser Instanz ist aufgebraucht.",
   }[limit];
@@ -243,12 +248,12 @@ export function createApp(
     return models.ids;
   };
 
-  /** Adds the tokens of one answer to the instance's total. */
-  const charge = (tokens: number) =>
-    void redis.incrBy(TOKENS, tokens).catch(() => log({ event: "error", name: "token count failed" }));
+  /** Adds the tokens of one answer to the instance's total and the account's day. */
+  const charge = (subject: string, tokens: number) =>
+    void chargeTokens(redis, subject, now(), tokens).catch(() => log({ event: "error", name: "token count failed" }));
 
   /** Sends one counted request upstream and streams the answer back unchanged. */
-  async function forward(path: string, prepared: Prepared, acct: string, release: () => void, started: number, headerTimeoutMs: number) {
+  async function forward(path: string, prepared: Prepared, subject: string, acct: string, release: () => void, started: number, headerTimeoutMs: number) {
     const abort = new AbortController();
     let timer = setTimeout(() => abort.abort(), headerTimeoutMs);
     let finished = false;
@@ -265,7 +270,7 @@ export function createApp(
       if (finished) return;
       const used = usage(tail);
       const tokens = used.prompt_tokens === undefined ? prepared.charge : used.prompt_tokens + (used.completion_tokens ?? 0);
-      if (tokens > 0) charge(tokens);
+      if (tokens > 0) charge(subject, tokens);
       finish(status, { ...used, ...extra, tokens });
     };
     let upstream: Response;
@@ -349,7 +354,7 @@ export function createApp(
     let exceeded: Limit | null = release ? null : "concurrent";
     if (release) {
       try {
-        exceeded = await countRequest(redis, subject, now(), { account: config.limitAccount, demo: config.limitDemo, tokenBudget: config.tokenBudget });
+        exceeded = await countRequest(redis, subject, now(), { account: config.limitAccount, demo: config.limitDemo, tokenBudget: config.tokenBudget, tokenAccount: config.tokenAccount });
       } catch {
         release();
         return done(unavailable());
@@ -360,7 +365,7 @@ export function createApp(
       log({ event: "limit", acct, limit: exceeded });
       return done(limited(exceeded, config));
     }
-    return forward(path, prepared, acct, release!, started, headerTimeoutMs);
+    return forward(path, prepared, subject, acct, release!, started, headerTimeoutMs);
   }
 
   app.post("/launcher/v1/weldall/key", weldall.protect({ scopes: [SCOPE] }), async (c) => {

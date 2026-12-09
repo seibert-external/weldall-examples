@@ -155,6 +155,8 @@ services:
       LLM_LIMIT_DEMO: ${LLM_LIMIT_DEMO:-3000}
       # Below the instance's SeibertGPT quota, so the relay refuses before SeibertGPT does.
       LLM_TOKEN_BUDGET: ${LLM_TOKEN_BUDGET:-8000000}
+      # So one person cannot use up the budget in one day; empty means a quarter of the budget.
+      LLM_TOKEN_LIMIT_ACCOUNT_DAY: ${LLM_TOKEN_LIMIT_ACCOUNT_DAY:-}
       # Group directory for Weldall: every address of the company's domains gets login and models.
       LLM_DIRECTORY_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
       LLM_DIRECTORY_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}
