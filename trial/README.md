@@ -45,7 +45,14 @@ issuer through OIDC discovery first; an issuer it cannot discover stops the star
    | `weldall` | 3000 | `https://<p>.<d>` |
    | `llm` | 3006 | `https://<p>-llm.<d>` |
 
-   Coolify domains use `http://` and the port: the edge terminates TLS.
+   Where TLS ends decides the scheme of the Coolify domains; Coolify always needs the port:
+
+   - **Edge in front of Traefik** (default): Coolify domains `http://<host>:<port>`, the edge
+     terminates TLS and forwards plain HTTP to Traefik. `TRIAL_TRAEFIK_TLS=false`,
+     `TRIAL_EDGE_HOPS=1`.
+   - **Traefik on the internet**: Coolify domains `https://<host>:<port>`, so Coolify's routers
+     request the certificates (the server's resolver, `letsencrypt` by default) and redirect
+     `http` to `https`. `TRIAL_TRAEFIK_TLS=true`, `TRIAL_EDGE_HOPS=0`.
 
 4. Register `https://<p>.<d>/api/auth/callback/00000000-0000-4000-8000-000000000001` (or a
    wildcard covering it) with the OIDC client. The admin signs in at `https://<p>.<d>`.
@@ -75,10 +82,14 @@ Instances of different companies share one Coolify worker and its Traefik.
     limited, so a company behind one address is not slowed down.
   - `/launcher/v1/weldall/key`: 1 request per second, burst 20.
   - The `weldall` routers compress like Coolify's own (`gzip`).
-  - The limits count per client address from the last `X-Forwarded-For` entry. Traefik trusts
-    that header only from addresses in its `forwardedHeaders.trustedIPs`; without the edge
-    there, all clients of an instance share one budget. That still protects the login, but an
-    attack also blocks real logins while it lasts.
+  - The routers listen on both entry points. With `TRIAL_TRAEFIK_TLS=true` they take only TLS
+    connections and use the certificate Coolify's router for the same host obtained; plain
+    HTTP then reaches Coolify's router, which redirects to `https`.
+  - The limits count per client address: with `TRIAL_EDGE_HOPS=1` the last `X-Forwarded-For`
+    entry, with `0` the address Traefik received the connection from. Traefik trusts that
+    header only from addresses in its `forwardedHeaders.trustedIPs` and drops it otherwise; with
+    `1` and the edge not trusted there, all clients of an instance share one budget. That still
+    protects the login, but an attack also blocks real logins while it lasts.
 - **Model budget.** The relay counts tokens from the upstream's `usage` against
   `LLM_TOKEN_BUDGET` over the instance's lifetime and refuses once it is used up. An answer
   without usage (the client hung up) counts its request size and `max_tokens`. Requests already
@@ -94,7 +105,9 @@ Build-time: none. All variables are runtime variables.
 | `DEMO_IMAGE_TAG` | no | provisioning | Image tag `sha-<commit>`: the same commit `trial/compose.yaml` is deployed from, so server and bootstrap schema match |
 | `DEMO_NODE_DIGEST`, `DEMO_BOOTSTRAP_DIGEST` | no | provisioning | `sha256:<hex>` digest of the two images under that tag; Docker pulls by digest, the tag only names it |
 | `TRIAL_PREFIX` | no | provisioning | Host prefix of the instance, e.g. the company slug |
-| `TRIAL_DOMAIN` | no | provisioning | Parent domain covered by the edge wildcard certificate |
+| `TRIAL_DOMAIN` | no | provisioning | Parent domain of the instance hosts |
+| `TRIAL_TRAEFIK_TLS` | no | default `false` | `true` when Traefik terminates TLS itself (Coolify domains `https://`), `false` when an edge in front of it does |
+| `TRIAL_EDGE_HOPS` | no | default `1` | Proxies in front of Traefik that append to `X-Forwarded-For`; `0` when Traefik is on the internet |
 | `WELDALL_INSTALL_ADMIN_EMAIL` | no | provisioning | First admin, the person who started the trial |
 | `WELDALL_INSTALL_OIDC_ISSUER` | no | provisioning | OIDC issuer of the login provider |
 | `WELDALL_INSTALL_OIDC_CLIENT_ID` | no | provisioning | OIDC client id |

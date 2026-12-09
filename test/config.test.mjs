@@ -271,6 +271,18 @@ test("trial compose: server matches the pinned source and every variable is docu
   }
 });
 
+test("trial routers: every own router and rate limit follows the TLS and hops switches", async () => {
+  const trial = await readFile(new URL("../trial/compose.yaml", import.meta.url), "utf8");
+  const routers = [...trial.matchAll(/traefik\.http\.routers\.([^.]+)\.rule=/g)].map((x) => x[1]);
+  assert.equal(routers.length, 4);
+  for (const router of routers) {
+    assert.ok(trial.includes(`traefik.http.routers.${router}.entrypoints=http,https\n`), router);
+    assert.ok(trial.includes(`traefik.http.routers.${router}.tls=\${TRIAL_TRAEFIK_TLS:-false}\n`), router);
+  }
+  const depths = [...trial.matchAll(/ipstrategy\.depth=(.*)$/gm)].map((x) => x[1]);
+  assert.deepEqual(depths, ["${TRIAL_EDGE_HOPS:-1}", "${TRIAL_EDGE_HOPS:-1}"]);
+});
+
 test("trial client policy: provider weldall, relay key route and host, relay model", async () => {
   // A trial has no demo origins.
   const env = { WELDALL_ISSUER: "https://acme.trial.example", LLM_ORIGIN: "https://acme-llm.trial.example" };

@@ -94,17 +94,20 @@ services:
     # headers on every answer, and a rate limit on starting a login, whose open attempts Weldall
     # caps per instance (token refresh and sessions stay unlimited). Names carry the prefix:
     # Traefik's names are global on the shared worker.
+    # TRIAL_TRAEFIK_TLS and TRIAL_EDGE_HOPS: see trial/README.md (Edge, Variables).
     # No CSP or referrer policy here: Traefik replaces the app's own (the avatar route's sandbox
     # CSP, no-referrer on /login/complete); the browser default referrer policy applies.
     labels:
       - traefik.http.routers.${TRIAL_PREFIX}-web.rule=Host(`${TRIAL_PREFIX}.${TRIAL_DOMAIN}`)
       - traefik.http.routers.${TRIAL_PREFIX}-web.priority=1000
-      - traefik.http.routers.${TRIAL_PREFIX}-web.entrypoints=http
+      - traefik.http.routers.${TRIAL_PREFIX}-web.entrypoints=http,https
+      - traefik.http.routers.${TRIAL_PREFIX}-web.tls=${TRIAL_TRAEFIK_TLS:-false}
       - traefik.http.routers.${TRIAL_PREFIX}-web.service=${TRIAL_PREFIX}-web
       - traefik.http.routers.${TRIAL_PREFIX}-web.middlewares=${TRIAL_PREFIX}-web-headers,${TRIAL_PREFIX}-gzip
       - traefik.http.routers.${TRIAL_PREFIX}-auth.rule=Host(`${TRIAL_PREFIX}.${TRIAL_DOMAIN}`) && PathPrefix(`/api/auth/oidc/`)
       - traefik.http.routers.${TRIAL_PREFIX}-auth.priority=1001
-      - traefik.http.routers.${TRIAL_PREFIX}-auth.entrypoints=http
+      - traefik.http.routers.${TRIAL_PREFIX}-auth.entrypoints=http,https
+      - traefik.http.routers.${TRIAL_PREFIX}-auth.tls=${TRIAL_TRAEFIK_TLS:-false}
       - traefik.http.routers.${TRIAL_PREFIX}-auth.service=${TRIAL_PREFIX}-web
       - traefik.http.routers.${TRIAL_PREFIX}-auth.middlewares=${TRIAL_PREFIX}-web-headers,${TRIAL_PREFIX}-auth-limit
       - traefik.http.services.${TRIAL_PREFIX}-web.loadbalancer.server.port=3000
@@ -115,7 +118,7 @@ services:
       - traefik.http.middlewares.${TRIAL_PREFIX}-web-headers.headers.framedeny=true
       - traefik.http.middlewares.${TRIAL_PREFIX}-auth-limit.ratelimit.average=5
       - traefik.http.middlewares.${TRIAL_PREFIX}-auth-limit.ratelimit.burst=50
-      - traefik.http.middlewares.${TRIAL_PREFIX}-auth-limit.ratelimit.sourcecriterion.ipstrategy.depth=1
+      - traefik.http.middlewares.${TRIAL_PREFIX}-auth-limit.ratelimit.sourcecriterion.ipstrategy.depth=${TRIAL_EDGE_HOPS:-1}
     healthcheck:
       test:
         [
@@ -161,12 +164,14 @@ services:
     labels:
       - traefik.http.routers.${TRIAL_PREFIX}-llm.rule=Host(`${TRIAL_PREFIX}-llm.${TRIAL_DOMAIN}`)
       - traefik.http.routers.${TRIAL_PREFIX}-llm.priority=1000
-      - traefik.http.routers.${TRIAL_PREFIX}-llm.entrypoints=http
+      - traefik.http.routers.${TRIAL_PREFIX}-llm.entrypoints=http,https
+      - traefik.http.routers.${TRIAL_PREFIX}-llm.tls=${TRIAL_TRAEFIK_TLS:-false}
       - traefik.http.routers.${TRIAL_PREFIX}-llm.service=${TRIAL_PREFIX}-llm
       - traefik.http.routers.${TRIAL_PREFIX}-llm.middlewares=${TRIAL_PREFIX}-llm-headers
       - traefik.http.routers.${TRIAL_PREFIX}-llm-key.rule=Host(`${TRIAL_PREFIX}-llm.${TRIAL_DOMAIN}`) && Path(`/launcher/v1/weldall/key`)
       - traefik.http.routers.${TRIAL_PREFIX}-llm-key.priority=1001
-      - traefik.http.routers.${TRIAL_PREFIX}-llm-key.entrypoints=http
+      - traefik.http.routers.${TRIAL_PREFIX}-llm-key.entrypoints=http,https
+      - traefik.http.routers.${TRIAL_PREFIX}-llm-key.tls=${TRIAL_TRAEFIK_TLS:-false}
       - traefik.http.routers.${TRIAL_PREFIX}-llm-key.service=${TRIAL_PREFIX}-llm
       - traefik.http.routers.${TRIAL_PREFIX}-llm-key.middlewares=${TRIAL_PREFIX}-llm-headers,${TRIAL_PREFIX}-key-limit
       - traefik.http.services.${TRIAL_PREFIX}-llm.loadbalancer.server.port=3006
@@ -177,7 +182,7 @@ services:
       - traefik.http.middlewares.${TRIAL_PREFIX}-llm-headers.headers.framedeny=true
       - traefik.http.middlewares.${TRIAL_PREFIX}-key-limit.ratelimit.average=1
       - traefik.http.middlewares.${TRIAL_PREFIX}-key-limit.ratelimit.burst=20
-      - traefik.http.middlewares.${TRIAL_PREFIX}-key-limit.ratelimit.sourcecriterion.ipstrategy.depth=1
+      - traefik.http.middlewares.${TRIAL_PREFIX}-key-limit.ratelimit.sourcecriterion.ipstrategy.depth=${TRIAL_EDGE_HOPS:-1}
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3006/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s
