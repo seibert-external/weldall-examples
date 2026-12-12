@@ -8,7 +8,7 @@
 # image carries that version's database schema.
 # Every image is pinned by digest, so a moved tag cannot change a running or new instance.
 x-images:
-  weldall: &weldall-image docker.io/seibertgroup/weldall:0.13.0@sha256:eb3012c3921f79279453644e934621788643bd52acbc6ed13d1df314f22b2524
+  weldall: &weldall-image docker.io/seibertgroup/weldall:0.16.0@sha256:3bc8b9f0795a8bec434d5034f0a3c4b1c7d482c690e1d7ca8edf9d7b3f949f10
   node: &node-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-node:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}@${DEMO_NODE_DIGEST:?Set the sha256 digest of the node image}
   bootstrap: &bootstrap-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-bootstrap:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}@${DEMO_BOOTSTRAP_DIGEST:?Set the sha256 digest of the bootstrap image}
 # Flat host names below one domain, because the edge certificate covers one level.
