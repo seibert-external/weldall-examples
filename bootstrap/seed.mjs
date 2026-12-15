@@ -366,6 +366,8 @@ export const ATLASSIAN_MCP_DEFAULT_SCOPES = [
   "search:confluence:agent-interface", "search:jira:agent-interface",
 ];
 // Fields each type takes besides `type`, sorted.
+// Microsoft: tenantId is the tester's own Entra tenant; clientId and clientSecret belong to the
+// operator's multi-tenant app. People of the tester's tenant connect once their admin consented.
 const TRIAL_CONNECTOR_FIELDS = { "atlassian-mcp": [], microsoft: ["clientId", "clientSecret", "tenantId"] };
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -412,13 +414,13 @@ export function parseTrialConnectors(value = "[]") {
  * Weldall's sealing format for connector client secrets. Separate from encryptProviderToken because
  * Weldall uses a different purpose and format for connector secrets.
  */
-export function seal(purpose, id, value, encodedKey) {
+export function seal(id, value, encodedKey) {
   const key = Buffer.from(encodedKey ?? "", "base64");
   if (key.length !== 32 || key.toString("base64") !== encodedKey)
     throw new Error("Credential encryption key must be canonical base64 of 32 bytes");
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
-  cipher.setAAD(Buffer.from(`weldall-login:v1:${purpose}:${id}`));
+  cipher.setAAD(Buffer.from(`weldall-login:v1:connector-provider-secrets:${id}`));
   const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
   return ["v1", iv.toString("base64url"), encrypted.toString("base64url"), cipher.getAuthTag().toString("base64url")].join(".");
 }
@@ -430,7 +432,7 @@ export function connectorRows(connectors, encodedKey) {
     const id = randomUUID();
     const encryptedProviderSecrets = clientSecret === undefined
       ? null
-      : seal("connector-provider-secrets", id, JSON.stringify({ clientSecret }), encodedKey);
+      : seal(id, JSON.stringify({ clientSecret }), encodedKey);
     return {
       row: {
         id,

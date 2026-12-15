@@ -166,7 +166,7 @@ connector secret updated in each running trial instance's admin UI; a redeploy d
 | Entry | Connector |
 |---|---|
 | `{"type":"atlassian-mcp"}` | `atlassian-mcp` "Atlassian": every Atlassian MCP permission allowed, reading and searching preselected; the client registers itself on the first connect |
-| `{"type":"microsoft","tenantId":"<guid>","clientId":"<guid>","clientSecret":"<secret>"}` | `microsoft` "Microsoft 365": tenant and app registration of the operator's Entra app, every delegated permission Weldall offers except `Sites.Selected`; the app registration must have exactly these consented. The secret is stored sealed with `WELDALL_CREDENTIAL_ENCRYPTION_KEY` |
+| `{"type":"microsoft","tenantId":"<guid>","clientId":"<guid>","clientSecret":"<secret>"}` | `microsoft` "Microsoft 365": `tenantId` is the tester's own Entra tenant; `clientId` and `clientSecret` belong to the operator's multi-tenant Entra app. People of the tester's tenant connect, once the tester's admin consented to the operator's app. Every delegated permission Weldall offers except `Sites.Selected` is allowed; the operator's app must have exactly these consented. The secret is stored sealed with `WELDALL_CREDENTIAL_ENCRYPTION_KEY` |
 
 Each type at most once. An invalid list stops the bootstrap before it writes anything, naming the
 problem, never a value.

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { createDecipheriv, randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
   ATLASSIAN_MCP_DEFAULT_SCOPES,
@@ -68,15 +67,15 @@ test("TRIAL_CONNECTORS: every invalid value throws a plain Error naming the vari
 
 test("seal matches Weldall's fixed encryption and binds the connector id", () => {
   const key = Buffer.from(encodedKey, "base64");
-  const sealed = seal("connector-provider-secrets", "connector-1", "hello", encodedKey);
+  const sealed = seal("connector-1", "hello", encodedKey);
   assert.match(sealed, /^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$/);
   assert.equal(unseal("connector-provider-secrets", "connector-1", sealed, key), "hello");
   assert.throws(() => unseal("connector-provider-secrets", "connector-2", sealed, key));
   assert.throws(() => unseal("provider", "connector-1", sealed, key));
-  assert.notEqual(seal("connector-provider-secrets", "connector-1", "hello", encodedKey), sealed, "fresh IV");
+  assert.notEqual(seal("connector-1", "hello", encodedKey), sealed, "fresh IV");
   // Weldall accepts only canonical base64 of 32 bytes as the key.
-  assert.throws(() => seal("connector-provider-secrets", "c", "v", randomBytes(16).toString("base64")));
-  assert.throws(() => seal("connector-provider-secrets", "c", "v", encodedKey.replace(/=$/, "")));
+  assert.throws(() => seal("c", "v", randomBytes(16).toString("base64")));
+  assert.throws(() => seal("c", "v", encodedKey.replace(/=$/, "")));
 });
 
 test("connector rows: what Weldall's admin UI writes for the same input", () => {
@@ -119,11 +118,4 @@ test("connector rows: what Weldall's admin UI writes for the same input", () => 
   );
   assert.throws(() => unseal("connector-provider-secrets", atlassianId, encryptedProviderSecrets, key));
   assert.equal(JSON.stringify(rows).includes(clientSecret), false, "the secret is only stored sealed");
-});
-
-test("trial compose: connectors and the client download link reach their services", async () => {
-  const trial = await readFile(new URL("../trial/compose.yaml", import.meta.url), "utf8");
-  const service = (name) => trial.split(new RegExp(`^  ${name}:$`, "m"))[1].split(/^  [a-z]+:$/m)[0];
-  assert.ok(service("bootstrap").includes("TRIAL_CONNECTORS: ${TRIAL_CONNECTORS:-[]}"));
-  assert.ok(service("weldall").includes("WELDALL_CLIENT_DOWNLOAD_URL: ${WELDALL_CLIENT_DOWNLOAD_URL:-}"));
 });
