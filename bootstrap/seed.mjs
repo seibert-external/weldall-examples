@@ -370,24 +370,8 @@ export const ATLASSIAN_MCP_DEFAULT_SCOPES = [
   "read:confluence:agent-interface", "read:jira:agent-interface",
   "search:confluence:agent-interface", "search:jira:agent-interface",
 ];
-const TRIAL_CONNECTOR_TYPES = {
-  "atlassian-mcp": {
-    fields: [],
-    row: () => ({
-      key: "atlassian-mcp",
-      name: "Atlassian",
-      providerConfig: { allowedScopes: ATLASSIAN_MCP_SCOPES, defaultScopes: ATLASSIAN_MCP_DEFAULT_SCOPES },
-    }),
-  },
-  microsoft: {
-    fields: ["clientId", "clientSecret", "tenantId"],
-    row: ({ tenantId, clientId }) => ({
-      key: "microsoft",
-      name: "Microsoft 365",
-      providerConfig: { tenantId, clientId, allowedScopes: MICROSOFT_SCOPES },
-    }),
-  },
-};
+// Fields each type takes besides `type`, sorted.
+const TRIAL_CONNECTOR_FIELDS = { "atlassian-mcp": [], microsoft: ["clientId", "clientSecret", "tenantId"] };
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** TRIAL_CONNECTORS as a list of connectors; errors name the problem, never a value. */
@@ -407,12 +391,12 @@ export function parseTrialConnectors(value = "[]") {
     const at = `entry ${index}`;
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) fail(`${at} must be an object`);
     const { type, ...fields } = entry;
-    const spec = Object.hasOwn(TRIAL_CONNECTOR_TYPES, type) ? TRIAL_CONNECTOR_TYPES[type] : null;
-    if (!spec) fail(`${at} has an unknown type; use atlassian-mcp or microsoft`);
+    if (!Object.hasOwn(TRIAL_CONNECTOR_FIELDS, type)) fail(`${at} has an unknown type; use atlassian-mcp or microsoft`);
     if (seen.has(type)) fail(`${at} repeats type ${type}`);
     seen.add(type);
-    if (Object.keys(fields).sort().join() !== spec.fields.join())
-      fail(`${at} (${type}) takes exactly the fields ${["type", ...spec.fields].join(", ")}`);
+    const expected = TRIAL_CONNECTOR_FIELDS[type];
+    if (Object.keys(fields).sort().join() !== expected.join())
+      fail(`${at} (${type}) takes exactly the fields ${["type", ...expected].join(", ")}`);
     if (type === "atlassian-mcp") return { type };
     // Like Weldall's microsoftConfigSchema and microsoftSecretsSchema: trimmed, GUIDs lowercased.
     const guid = (name) => {
@@ -443,7 +427,7 @@ export function seal(purpose, id, value, encodedKey) {
 
 /** The rows and audit operations Weldall's save path creates; the client secret only sealed. */
 export function connectorRows(connectors, encodedKey) {
-  return connectors.map(({ type, clientSecret, ...config }) => {
+  return connectors.map(({ type, clientSecret, tenantId, clientId }) => {
     // Weldall: randomUUID(), and encryptProviderSecrets seals JSON.stringify(parseSecrets(input)).
     const id = randomUUID();
     const encryptedProviderSecrets = clientSecret === undefined
@@ -452,7 +436,13 @@ export function connectorRows(connectors, encodedKey) {
     return {
       row: {
         id,
-        ...TRIAL_CONNECTOR_TYPES[type].row(config),
+        ...(type === "microsoft"
+          ? { key: "microsoft", name: "Microsoft 365", providerConfig: { tenantId, clientId, allowedScopes: MICROSOFT_SCOPES } }
+          : {
+              key: "atlassian-mcp",
+              name: "Atlassian",
+              providerConfig: { allowedScopes: ATLASSIAN_MCP_SCOPES, defaultScopes: ATLASSIAN_MCP_DEFAULT_SCOPES },
+            }),
         providerType: type,
         enabled: true,
         envelopeProvider: "LOCAL_ENV",

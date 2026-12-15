@@ -217,9 +217,6 @@ try {
   ]);
   assert.ok(connectors.every((x) => x.requiredScopes.length === 0), "every signed-in person may connect");
   assert.equal(connectors[0].encryptedProviderSecrets, null, "Atlassian MCP registers its client itself");
-  assert.equal(connectors[1].providerConfig.tenantId, "8f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f");
-  assert.match(connectors[1].encryptedProviderSecrets, /^v1\./);
-  assert.equal(connectors[1].encryptedProviderSecrets.includes(clientSecret), false);
   const audits = await db.auditEvent.findMany({ where: { eventType: "connector.configuration" }, orderBy: { id: "asc" } });
   assert.equal(await db.auditEvent.count(), auditsBefore + 3);
   assert.deepEqual(

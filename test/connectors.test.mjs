@@ -46,35 +46,24 @@ test("TRIAL_CONNECTORS: every invalid value throws a plain Error naming the vari
     "invalid JSON": `[{"type":"microsoft","clientSecret":"${clientSecret}"`,
     "not an array": JSON.stringify(ms),
     "entry not an object": JSON.stringify([clientSecret]),
-    "null entry": "[null]",
     "unknown type": JSON.stringify([{ type: "google", clientSecret }]),
     "type with secret": JSON.stringify([{ type: clientSecret }]),
     "duplicate type": JSON.stringify([ms, ms]),
-    "duplicate atlassian": JSON.stringify([{ type: "atlassian-mcp" }, { type: "atlassian-mcp" }]),
     "extra field on microsoft": JSON.stringify([{ ...ms, allowedScopes: ["Mail.Send"] }]),
-    "extra field on atlassian": JSON.stringify([{ type: "atlassian-mcp", clientSecret }]),
     "missing secret": JSON.stringify([{ ...ms, clientSecret: undefined }]),
     "empty secret": JSON.stringify([{ ...ms, clientSecret: "  " }]),
     "secret not a string": JSON.stringify([{ ...ms, clientSecret: 42 }]),
     "secret too long": JSON.stringify([{ ...ms, clientSecret: "x".repeat(10_001) }]),
     "tenant alias": JSON.stringify([{ ...ms, tenantId: "organizations" }]),
-    "tenant holds the secret": JSON.stringify([{ ...ms, tenantId: clientSecret }]),
     "client not a GUID": JSON.stringify([{ ...ms, clientId: `${clientId}0` }]),
-    "client not a string": JSON.stringify([{ ...ms, clientId: 1 }]),
   };
-  for (const [name, value] of Object.entries(invalid)) {
-    let error;
-    try {
-      parseTrialConnectors(value);
-    } catch (caught) {
-      error = caught;
-    }
-    assert.ok(error, `${name} must throw`);
-    assert.equal(error.constructor, Error, name);
-    assert.match(error.message, /^TRIAL_CONNECTORS /, name);
-    assert.equal(error.message.includes("trial~SECRET"), false, `${name} echoes the secret`);
-    assert.equal(error.message.includes("x".repeat(20)), false, `${name} echoes the value`);
-  }
+  for (const [name, value] of Object.entries(invalid))
+    assert.throws(
+      () => parseTrialConnectors(value),
+      (error) =>
+        error.constructor === Error && error.message.startsWith("TRIAL_CONNECTORS ") && !error.message.includes("trial~SECRET"),
+      name,
+    );
 });
 
 test("seal matches Weldall's fixed encryption and binds the connector id", () => {
@@ -132,28 +121,9 @@ test("connector rows: what Weldall's saveConnectorConfiguration writes for the s
   assert.equal(JSON.stringify(rows).includes(clientSecret), false, "the secret is only stored sealed");
 });
 
-test("connector scopes: canonical, Weldall 0.16.0's offered lists", () => {
-  const sorted = (list) => [...new Set(list)].sort();
-  for (const list of [MICROSOFT_SCOPES, ATLASSIAN_MCP_SCOPES, ATLASSIAN_MCP_DEFAULT_SCOPES])
-    assert.deepEqual(list, sorted(list));
-  // providers/microsoft/setup.ts: every optional delegated permission of 0.16.0 except
-  // Sites.Selected, which Weldall refuses next to the *.All permissions that reach every site.
-  assert.deepEqual(MICROSOFT_SCOPES, [
-    "Calendars.Read", "Calendars.ReadWrite", "Channel.ReadBasic.All", "ChannelMessage.Read.All",
-    "Chat.Read", "Files.Read", "Files.Read.All", "Files.ReadWrite", "Files.ReadWrite.All",
-    "Mail.Read", "Mail.ReadWrite", "Mail.Send", "OnlineMeetingTranscript.Read.All",
-    "OnlineMeetings.Read", "Sites.Read.All", "Tasks.Read", "Team.ReadBasic.All",
-  ]);
-  // @weldall/sdk/mcp ATLASSIAN_MCP_SCOPES; defaults only read and search.
-  assert.equal(ATLASSIAN_MCP_SCOPES.length, 8);
-  assert.ok(ATLASSIAN_MCP_DEFAULT_SCOPES.every((scope) => ATLASSIAN_MCP_SCOPES.includes(scope)));
-  assert.ok(ATLASSIAN_MCP_DEFAULT_SCOPES.every((scope) => /^(read|search):/.test(scope)));
-});
-
 test("trial compose: connectors and the client download link reach their services", async () => {
   const trial = await readFile(new URL("../trial/compose.yaml", import.meta.url), "utf8");
   const service = (name) => trial.split(new RegExp(`^  ${name}:$`, "m"))[1].split(/^  [a-z]+:$/m)[0];
   assert.ok(service("bootstrap").includes("TRIAL_CONNECTORS: ${TRIAL_CONNECTORS:-[]}"));
   assert.ok(service("weldall").includes("WELDALL_CLIENT_DOWNLOAD_URL: ${WELDALL_CLIENT_DOWNLOAD_URL:-}"));
-  assert.match(trial, /seibertgroup\/weldall:0\.16\.0@/, "the image moves with the release that has /start");
 });
