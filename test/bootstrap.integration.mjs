@@ -190,8 +190,58 @@ try {
   assert.deepEqual((await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } })).policy, adminPolicy);
   assert.equal((await db.groupProvider.findUniqueOrThrow({ where: { id: directory.id } })).enabled, false);
   await assert.rejects(seedTrial(db, { ...trialEnv, LLM_ORIGIN: env.WELDALL_ISSUER }), /distinct public origins/);
+
+  // Trial connectors: inserted once per key, like the admin UI writes them; an invalid list writes nothing.
+  assert.equal(await db.connector.count(), 0, "no TRIAL_CONNECTORS, no connector");
+  const clientSecret = randomBytes(24).toString("base64url");
+  const connectorsEnv = {
+    ...trialEnv,
+    TRIAL_CONNECTORS: JSON.stringify([
+      { type: "atlassian-mcp" },
+      {
+        type: "microsoft",
+        tenantId: "8f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f",
+        clientId: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        clientSecret,
+      },
+    ]),
+  };
+  const auditsBefore = await db.auditEvent.count();
+  await assert.rejects(seedTrial(db, { ...connectorsEnv, TRIAL_CONNECTORS: "[{\"type\":\"microsoft\"}]" }), /^Error: TRIAL_CONNECTORS /);
+  assert.equal(await db.connector.count(), 0);
+  await seedTrial(db, connectorsEnv);
+  const connectors = await db.connector.findMany({ orderBy: { key: "asc" }, include: { requiredScopes: true } });
+  assert.deepEqual(connectors.map((x) => [x.key, x.name, x.providerType, x.enabled, x.envelopeProvider, x.version]), [
+    ["atlassian-mcp", "Atlassian", "atlassian-mcp", true, "LOCAL_ENV", 1],
+    ["microsoft", "Microsoft 365", "microsoft", true, "LOCAL_ENV", 1],
+  ]);
+  assert.ok(connectors.every((x) => x.requiredScopes.length === 0), "every signed-in person may connect");
+  assert.equal(connectors[0].encryptedProviderSecrets, null, "Atlassian MCP registers its client itself");
+  assert.equal(connectors[1].providerConfig.tenantId, "8f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f");
+  assert.match(connectors[1].encryptedProviderSecrets, /^v1\./);
+  assert.equal(connectors[1].encryptedProviderSecrets.includes(clientSecret), false);
+  const audits = await db.auditEvent.findMany({ where: { eventType: "connector.configuration" }, orderBy: { id: "asc" } });
+  assert.equal(await db.auditEvent.count(), auditsBefore + 3);
+  assert.deepEqual(
+    audits.map((x) => [x.subjectType, x.subjectId, x.metadata.operation, x.outcome, x.actorType]).sort(),
+    [
+      ["connector", connectors[0].id, "connector.saved", "success", "machine"],
+      ["connector", connectors[1].id, "connector.saved", "success", "machine"],
+      ["connector", connectors[1].id, "secret.provisioned", "success", "machine"],
+    ].sort(),
+  );
+  // A redeploy, even with another secret, changes nothing; an admin's connector with the key stays.
+  await db.connector.update({ where: { key: "atlassian-mcp" }, data: { enabled: false } });
+  await seedTrial(db, {
+    ...connectorsEnv,
+    TRIAL_CONNECTORS: connectorsEnv.TRIAL_CONNECTORS.replace(clientSecret, randomBytes(24).toString("base64url")),
+  });
+  const again = await db.connector.findMany({ orderBy: { key: "asc" }, include: { requiredScopes: true } });
+  assert.deepEqual(again.map(({ updatedAt, enabled, ...x }) => x), connectors.map(({ updatedAt, enabled, ...x }) => x));
+  assert.equal(again[0].enabled, false);
+  assert.equal(await db.auditEvent.count(), auditsBefore + 3);
   console.log(
-    "PASS bootstrap: catalog scheduling, configuration locks, idempotency, versioned grants, immutable audience, prefix isolation, admin untouched, trial defaults once.",
+    "PASS bootstrap: catalog scheduling, configuration locks, idempotency, versioned grants, immutable audience, prefix isolation, admin untouched, trial defaults once, trial connectors once.",
   );
 } finally {
   await db.$disconnect();

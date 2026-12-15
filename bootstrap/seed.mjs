@@ -1,4 +1,4 @@
-import { createCipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 
 // The public group reads every company demo system, not the dental practice;
 // never administration or IaC.
@@ -289,7 +289,7 @@ export const TRIAL_GROUP = { id: "company", scopes: ["weldall:login", "llm-proxy
  * Trial instances: no demo company. Registers the model relay on every run and, once, the defaults:
  * the relay as group directory, its group `company` with login and model access, and the client
  * policy. Weldall signs in only verified addresses of WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS;
- * the directory serves the same domains.
+ * the directory serves the same domains. Connectors from TRIAL_CONNECTORS on every run, each once.
  */
 export async function seedTrial(db, env) {
   const relay = relayService(env);
@@ -297,9 +297,11 @@ export async function seedTrial(db, env) {
     throw new Error("Weldall and the model relay require distinct public origins");
   const providerId = "weldall-trial-company";
   const credential = encryptProviderToken(providerId, env.DEMO_GROUP_PROVIDER_TOKEN, env.WELDALL_CREDENTIAL_ENCRYPTION_KEY);
+  const connectors = parseTrialConnectors(env.TRIAL_CONNECTORS);
   return db.$transaction(async (tx) => {
     await lockConfiguration(tx);
     await seedResource(tx, relay);
+    await seedConnectors(tx, connectors, env.WELDALL_CREDENTIAL_ENCRYPTION_KEY);
     // Defaults are written once, together: Weldall creates the row on its first start with no
     // policy. A policy, directory or group the admin changed since (admin UI, IaC) stays.
     const settings = await tx.cliSettings.findUniqueOrThrow({ where: { id: "default" } });
@@ -341,4 +343,149 @@ async function assignGroup(tx, providerId, groupId, scopeIds) {
       create: { assignmentId: assignment.id, scopeId, createdBy: actor },
       update: {},
     });
+}
+
+/**
+ * Trial connectors, written like Weldall 0.16.0's admin UI (saveConnectorConfiguration in
+ * apps/weldall/src/server/connectors/configuration.ts) so a tester needs no own OAuth app.
+ * No required scopes: every signed-in person of the company may connect.
+ */
+// providers/microsoft/setup.ts: every optional delegated permission except Sites.Selected, which
+// Weldall refuses next to the *.All permissions that reach every site. The app registration must
+// have exactly these consented. Canonical order, like Weldall's canonicalizeScopes.
+export const MICROSOFT_SCOPES = [
+  "Calendars.Read", "Calendars.ReadWrite", "Channel.ReadBasic.All", "ChannelMessage.Read.All",
+  "Chat.Read", "Files.Read", "Files.Read.All", "Files.ReadWrite", "Files.ReadWrite.All",
+  "Mail.Read", "Mail.ReadWrite", "Mail.Send", "OnlineMeetingTranscript.Read.All",
+  "OnlineMeetings.Read", "Sites.Read.All", "Tasks.Read", "Team.ReadBasic.All",
+];
+// @weldall/sdk/mcp ATLASSIAN_MCP_SCOPES. Preselected for a person: reading and searching; writing
+// is a deliberate choice when connecting.
+export const ATLASSIAN_MCP_SCOPES = [
+  "delete:jira:agent-interface", "manage:jira:agent-interface", "read:confluence:agent-interface",
+  "read:jira:agent-interface", "search:confluence:agent-interface", "search:jira:agent-interface",
+  "write:confluence:agent-interface", "write:jira:agent-interface",
+];
+export const ATLASSIAN_MCP_DEFAULT_SCOPES = [
+  "read:confluence:agent-interface", "read:jira:agent-interface",
+  "search:confluence:agent-interface", "search:jira:agent-interface",
+];
+const TRIAL_CONNECTOR_TYPES = {
+  "atlassian-mcp": {
+    fields: [],
+    row: () => ({
+      key: "atlassian-mcp",
+      name: "Atlassian",
+      providerConfig: { allowedScopes: ATLASSIAN_MCP_SCOPES, defaultScopes: ATLASSIAN_MCP_DEFAULT_SCOPES },
+    }),
+  },
+  microsoft: {
+    fields: ["clientId", "clientSecret", "tenantId"],
+    row: ({ tenantId, clientId }) => ({
+      key: "microsoft",
+      name: "Microsoft 365",
+      providerConfig: { tenantId, clientId, allowedScopes: MICROSOFT_SCOPES },
+    }),
+  },
+};
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** TRIAL_CONNECTORS as a list of connectors; errors name the problem, never a value. */
+export function parseTrialConnectors(value = "[]") {
+  const fail = (problem) => {
+    throw new Error(`TRIAL_CONNECTORS ${problem}`);
+  };
+  let entries;
+  try {
+    entries = JSON.parse(value);
+  } catch {
+    fail("must be valid JSON");
+  }
+  if (!Array.isArray(entries)) fail("must be a JSON array");
+  const seen = new Set();
+  return entries.map((entry, index) => {
+    const at = `entry ${index}`;
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) fail(`${at} must be an object`);
+    const { type, ...fields } = entry;
+    const spec = Object.hasOwn(TRIAL_CONNECTOR_TYPES, type) ? TRIAL_CONNECTOR_TYPES[type] : null;
+    if (!spec) fail(`${at} has an unknown type; use atlassian-mcp or microsoft`);
+    if (seen.has(type)) fail(`${at} repeats type ${type}`);
+    seen.add(type);
+    if (Object.keys(fields).sort().join() !== spec.fields.join())
+      fail(`${at} (${type}) takes exactly the fields ${["type", ...spec.fields].join(", ")}`);
+    if (type === "atlassian-mcp") return { type };
+    // Like Weldall's microsoftConfigSchema and microsoftSecretsSchema: trimmed, GUIDs lowercased.
+    const guid = (name) => {
+      const id = typeof fields[name] === "string" ? fields[name].trim().toLowerCase() : "";
+      if (!GUID.test(id)) fail(`${at} (${type}) ${name} must be a GUID`);
+      return id;
+    };
+    const tenantId = guid("tenantId");
+    const clientId = guid("clientId");
+    const clientSecret = typeof fields.clientSecret === "string" ? fields.clientSecret.trim() : "";
+    if (!clientSecret || clientSecret.length > 10_000)
+      fail(`${at} (${type}) clientSecret must be a non-empty string of at most 10000 characters`);
+    return { type, tenantId, clientId, clientSecret };
+  });
+}
+
+/** Weldall's fixed application encryption (seal in apps/weldall/src/server/auth/oidc-credentials.ts). */
+export function seal(purpose, id, value, encodedKey) {
+  const key = Buffer.from(encodedKey ?? "", "base64");
+  if (key.length !== 32 || key.toString("base64") !== encodedKey)
+    throw new Error("Credential encryption key must be canonical base64 of 32 bytes");
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(`weldall-login:v1:${purpose}:${id}`));
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return ["v1", iv.toString("base64url"), encrypted.toString("base64url"), cipher.getAuthTag().toString("base64url")].join(".");
+}
+
+/** The rows and audit operations Weldall's save path creates; the client secret only sealed. */
+export function connectorRows(connectors, encodedKey) {
+  return connectors.map(({ type, clientSecret, ...config }) => {
+    // Weldall: randomUUID(), and encryptProviderSecrets seals JSON.stringify(parseSecrets(input)).
+    const id = randomUUID();
+    const encryptedProviderSecrets = clientSecret === undefined
+      ? null
+      : seal("connector-provider-secrets", id, JSON.stringify({ clientSecret }), encodedKey);
+    return {
+      row: {
+        id,
+        ...TRIAL_CONNECTOR_TYPES[type].row(config),
+        providerType: type,
+        enabled: true,
+        envelopeProvider: "LOCAL_ENV",
+        encryptedProviderSecrets,
+        createdBy: actor,
+        updatedBy: actor,
+      },
+      operations: encryptedProviderSecrets ? ["connector.saved", "secret.provisioned"] : ["connector.saved"],
+    };
+  });
+}
+
+/** Inserts each connector whose key is free; an existing one, the admin's or ours, stays as it is. */
+export async function seedConnectors(db, connectors, encodedKey) {
+  const rows = connectorRows(connectors, encodedKey);
+  const requestId = `${actor}:${randomUUID()}`;
+  for (const { row, operations } of rows) {
+    if (await db.connector.findUnique({ where: { key: row.key } })) continue;
+    await db.connector.create({ data: row });
+    // writeConnectorAuditLog's record for a configuration event.
+    for (const operation of operations)
+      await db.auditEvent.create({
+        data: {
+          schemaVersion: 1,
+          eventType: "connector.configuration",
+          actorType: "machine",
+          actorId: actor,
+          requestId,
+          outcome: "success",
+          subjectType: "connector",
+          subjectId: row.id,
+          metadata: { operation },
+        },
+      });
+  }
 }
