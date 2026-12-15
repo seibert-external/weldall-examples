@@ -16,7 +16,7 @@ const clientId = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const clientSecret = "trial~SECRET~value~that~must~never~appear";
 const encodedKey = randomBytes(32).toString("base64");
 
-// Copy of unseal in Weldall's apps/weldall/src/server/auth/oidc-credentials.ts, with the key passed in.
+// Weldall's unseal for its sealing format, with the key passed in.
 function unseal(purpose, id, value, key) {
   const [version, iv, encrypted, tag, extra] = value.split(".");
   if (version !== "v1" || !iv || !encrypted || !tag || extra) throw new Error("format");
@@ -74,12 +74,12 @@ test("seal matches Weldall's fixed encryption and binds the connector id", () =>
   assert.throws(() => unseal("connector-provider-secrets", "connector-2", sealed, key));
   assert.throws(() => unseal("provider", "connector-1", sealed, key));
   assert.notEqual(seal("connector-provider-secrets", "connector-1", "hello", encodedKey), sealed, "fresh IV");
-  // Weldall's key() accepts only canonical base64 of 32 bytes.
+  // Weldall accepts only canonical base64 of 32 bytes as the key.
   assert.throws(() => seal("connector-provider-secrets", "c", "v", randomBytes(16).toString("base64")));
   assert.throws(() => seal("connector-provider-secrets", "c", "v", encodedKey.replace(/=$/, "")));
 });
 
-test("connector rows: what Weldall's saveConnectorConfiguration writes for the same input", () => {
+test("connector rows: what Weldall's admin UI writes for the same input", () => {
   const rows = connectorRows(
     [{ type: "atlassian-mcp" }, { type: "microsoft", tenantId, clientId, clientSecret }],
     encodedKey,
@@ -111,7 +111,7 @@ test("connector rows: what Weldall's saveConnectorConfiguration writes for the s
     createdBy: "weldall-demo-bootstrap",
     updatedBy: "weldall-demo-bootstrap",
   });
-  // encryptProviderSecrets seals JSON.stringify(parseSecrets(input)) under the connector id.
+  // The secret is sealed as JSON under the connector id.
   const key = Buffer.from(encodedKey, "base64");
   assert.equal(
     unseal("connector-provider-secrets", id, encryptedProviderSecrets, key),

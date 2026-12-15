@@ -345,21 +345,16 @@ async function assignGroup(tx, providerId, groupId, scopeIds) {
     });
 }
 
-/**
- * Trial connectors, written like Weldall 0.16.0's admin UI (saveConnectorConfiguration in
- * apps/weldall/src/server/connectors/configuration.ts) so a tester needs no own OAuth app.
- * No required scopes: every signed-in person of the company may connect.
- */
-// providers/microsoft/setup.ts: every optional delegated permission except Sites.Selected, which
-// Weldall refuses next to the *.All permissions that reach every site. The app registration must
-// have exactly these consented. Canonical order, like Weldall's canonicalizeScopes.
+// Scopes Weldall offers for Microsoft in this version: every optional delegated permission except
+// Sites.Selected, which Weldall refuses next to the *.All permissions that reach every site. The app
+// registration must have exactly these consented. Sorted, as Weldall stores them.
 export const MICROSOFT_SCOPES = [
   "Calendars.Read", "Calendars.ReadWrite", "Channel.ReadBasic.All", "ChannelMessage.Read.All",
   "Chat.Read", "Files.Read", "Files.Read.All", "Files.ReadWrite", "Files.ReadWrite.All",
   "Mail.Read", "Mail.ReadWrite", "Mail.Send", "OnlineMeetingTranscript.Read.All",
   "OnlineMeetings.Read", "Sites.Read.All", "Tasks.Read", "Team.ReadBasic.All",
 ];
-// @weldall/sdk/mcp ATLASSIAN_MCP_SCOPES. Preselected for a person: reading and searching; writing
+// Scopes Weldall offers for Atlassian MCP. Preselected for a person: reading and searching; writing
 // is a deliberate choice when connecting.
 export const ATLASSIAN_MCP_SCOPES = [
   "delete:jira:agent-interface", "manage:jira:agent-interface", "read:confluence:agent-interface",
@@ -398,7 +393,7 @@ export function parseTrialConnectors(value = "[]") {
     if (Object.keys(fields).sort().join() !== expected.join())
       fail(`${at} (${type}) takes exactly the fields ${["type", ...expected].join(", ")}`);
     if (type === "atlassian-mcp") return { type };
-    // Like Weldall's microsoftConfigSchema and microsoftSecretsSchema: trimmed, GUIDs lowercased.
+    // Normalized as Weldall accepts them: trimmed, GUIDs lowercased.
     const guid = (name) => {
       const id = typeof fields[name] === "string" ? fields[name].trim().toLowerCase() : "";
       if (!GUID.test(id)) fail(`${at} (${type}) ${name} must be a GUID`);
@@ -413,7 +408,10 @@ export function parseTrialConnectors(value = "[]") {
   });
 }
 
-/** Weldall's fixed application encryption (seal in apps/weldall/src/server/auth/oidc-credentials.ts). */
+/**
+ * Weldall's sealing format for connector client secrets. Separate from encryptProviderToken because
+ * Weldall uses a different purpose and format for connector secrets.
+ */
 export function seal(purpose, id, value, encodedKey) {
   const key = Buffer.from(encodedKey ?? "", "base64");
   if (key.length !== 32 || key.toString("base64") !== encodedKey)
@@ -428,7 +426,7 @@ export function seal(purpose, id, value, encodedKey) {
 /** The rows and audit operations Weldall's save path creates; the client secret only sealed. */
 export function connectorRows(connectors, encodedKey) {
   return connectors.map(({ type, clientSecret, tenantId, clientId }) => {
-    // Weldall: randomUUID(), and encryptProviderSecrets seals JSON.stringify(parseSecrets(input)).
+    // As Weldall does: a random UUID id, and the secret sealed as JSON under that id.
     const id = randomUUID();
     const encryptedProviderSecrets = clientSecret === undefined
       ? null
@@ -455,14 +453,18 @@ export function connectorRows(connectors, encodedKey) {
   });
 }
 
-/** Inserts each connector whose key is free; an existing one, the admin's or ours, stays as it is. */
+/**
+ * Trial connectors with the same row, audit and sealing format as Weldall's admin UI writes, so a
+ * tester needs no own OAuth app. No required scopes: every signed-in person of the company may
+ * connect. Inserts each connector whose key is free; an existing one, the admin's or ours, stays.
+ */
 export async function seedConnectors(db, connectors, encodedKey) {
   const rows = connectorRows(connectors, encodedKey);
   const requestId = `${actor}:${randomUUID()}`;
   for (const { row, operations } of rows) {
     if (await db.connector.findUnique({ where: { key: row.key } })) continue;
     await db.connector.create({ data: row });
-    // writeConnectorAuditLog's record for a configuration event.
+    // The audit record Weldall writes for a connector configuration change.
     for (const operation of operations)
       await db.auditEvent.create({
         data: {

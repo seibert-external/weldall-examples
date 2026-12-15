@@ -160,7 +160,8 @@ Build-time: none. All variables are runtime variables.
 tester needs no own OAuth app. Every signed-in person of the company may connect (no required
 scopes). Each connector is created once, when no connector with its key exists: a redeploy, also
 with another secret, changes nothing, and a connector the admin changed stays. One the admin
-deleted comes back with the next redeploy.
+deleted comes back with the next redeploy. Rotating the Microsoft client secret therefore needs the
+connector secret updated in each running trial instance's admin UI; a redeploy does not overwrite it.
 
 | Entry | Connector |
 |---|---|
