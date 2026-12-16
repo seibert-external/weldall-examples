@@ -142,6 +142,8 @@ Build-time: none. All variables are runtime variables.
 | `POSTHOG_API_KEY` | no | provisioning, optional | PostHog project key for the [product events](#product-events); empty turns them off |
 | `POSTHOG_HOST` | no | provisioning, optional | PostHog host, e.g. `https://eu.i.posthog.com`; required with the key |
 | `TRIAL_ID` | no | provisioning, optional | The control app's trial id; events go to distinct id `weldall-trial:<TRIAL_ID>`; required with the key |
+| `TRIAL_CONNECTORS` | yes | provisioning, default `[]` | Connectors the bootstrap creates, [below](#connectors) |
+| `WELDALL_CLIENT_DOWNLOAD_URL` | no | provisioning, optional | HTTPS link to the Weldall app download, shown on `/start` (Weldall releases with `/start`); empty: "Your admin provides the Weldall app." |
 | `POSTGRES_PASSWORD` | yes | `generate-env.mjs` | Database password |
 | `REDIS_PASSWORD` | yes | `generate-env.mjs` | Redis password |
 | `BETTER_AUTH_SECRET` | yes | `generate-env.mjs` | Session secret |
@@ -151,6 +153,23 @@ Build-time: none. All variables are runtime variables.
 | `DEMO_GROUP_PROVIDER_TOKEN` | yes | `generate-env.mjs` | Weldall's token for the group directory on `llm` |
 | `<S>_SIGNING_KID`, `<S>_SIGNING_PUBLIC_JWK` | no | `generate-env.mjs` | Signing key id and public key, `<S>` in `WELDALL LLM` |
 | `<S>_SIGNING_PRIVATE_JWK` | yes | `generate-env.mjs` | Signing private key, same two services |
+
+## Connectors
+
+`TRIAL_CONNECTORS` is a JSON array; the bootstrap creates each entry as an enabled connector, so the
+tester needs no own OAuth app. Every signed-in person of the company may connect (no required
+scopes). Each connector is created once, when no connector with its key exists: a redeploy, also
+with another secret, changes nothing, and a connector the admin changed stays. One the admin
+deleted comes back with the next redeploy. Rotating the Microsoft client secret therefore needs the
+connector secret updated in each running trial instance's admin UI; a redeploy does not overwrite it.
+
+| Entry | Connector |
+|---|---|
+| `{"type":"atlassian-mcp"}` | `atlassian-mcp` "Atlassian": every Atlassian MCP permission allowed, reading and searching preselected; the client registers itself on the first connect |
+| `{"type":"microsoft","tenantId":"<guid>","clientId":"<guid>","clientSecret":"<secret>"}` | `microsoft` "Microsoft 365": `tenantId` is the tester's own Entra tenant; `clientId` and `clientSecret` belong to the operator's multi-tenant Entra app. People of the tester's tenant connect, once the tester's admin consented to the operator's app. Every delegated permission Weldall offers except `Sites.Selected` is allowed; the operator's app must have exactly these consented. The secret is stored sealed with `WELDALL_CREDENTIAL_ENCRYPTION_KEY` |
+
+Each type at most once. An invalid list stops the bootstrap before it writes anything, naming the
+problem, never a value.
 
 ## Local check
 
