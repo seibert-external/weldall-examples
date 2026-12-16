@@ -352,7 +352,7 @@ export const MICROSOFT_SCOPES = [
   "Calendars.Read", "Calendars.ReadWrite", "Channel.ReadBasic.All", "ChannelMessage.Read.All",
   "Chat.Read", "Files.Read", "Files.Read.All", "Files.ReadWrite", "Files.ReadWrite.All",
   "Mail.Read", "Mail.ReadWrite", "Mail.Send", "OnlineMeetingTranscript.Read.All",
-  "OnlineMeetings.Read", "Sites.Read.All", "Tasks.Read", "Team.ReadBasic.All",
+  "OnlineMeetings.Read", "Sites.Read.All", "Tasks.Read", "Tasks.ReadWrite", "Team.ReadBasic.All",
 ];
 // Scopes Weldall offers for Atlassian MCP. Preselected for a person: reading and searching; writing
 // is a deliberate choice when connecting.
