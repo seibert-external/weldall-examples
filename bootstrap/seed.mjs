@@ -1,4 +1,6 @@
-import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { parse as parseYaml } from "yaml";
 
 // The public group reads every company demo system, not the dental practice;
 // never administration or IaC.
@@ -290,6 +292,7 @@ export const TRIAL_GROUP = { id: "company", scopes: ["weldall:login", "llm-proxy
  * the relay as group directory, its group `company` with login and model access, and the client
  * policy. Weldall signs in only verified addresses of WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS;
  * the directory serves the same domains. Connectors from TRIAL_CONNECTORS on every run, each once.
+ * The connector skills belong to the once-only defaults, so a skill the admin deleted stays deleted.
  */
 export async function seedTrial(db, env) {
   const relay = relayService(env);
@@ -307,6 +310,7 @@ export async function seedTrial(db, env) {
     const settings = await tx.cliSettings.findUniqueOrThrow({ where: { id: "default" } });
     if (settings.policy !== null) return;
     await upsertProvider(tx, { id: providerId, key: "company", name: "Trial company", baseUrl: relay.origin, credential });
+    await seedSkills(tx, trialSkills());
     const ids = [];
     for (const key of TRIAL_GROUP.scopes) ids.push((await tx.scope.findUniqueOrThrow({ where: { key } })).id);
     await assignGroup(tx, providerId, TRIAL_GROUP.id, ids);
@@ -354,16 +358,17 @@ export const MICROSOFT_SCOPES = [
   "Mail.Read", "Mail.ReadWrite", "Mail.Send", "OnlineMeetingTranscript.Read.All",
   "OnlineMeetings.Read", "Sites.Read.All", "Tasks.Read", "Tasks.ReadWrite", "Team.ReadBasic.All",
 ];
-// Scopes Weldall offers for Atlassian MCP. Preselected for a person: reading and searching; writing
-// is a deliberate choice when connecting.
+// Scopes Weldall offers for Atlassian MCP.
 export const ATLASSIAN_MCP_SCOPES = [
   "delete:jira:agent-interface", "manage:jira:agent-interface", "read:confluence:agent-interface",
   "read:jira:agent-interface", "search:confluence:agent-interface", "search:jira:agent-interface",
   "write:confluence:agent-interface", "write:jira:agent-interface",
 ];
+// Trials preselect writing so testers try the full workflow in Jira and Confluence.
 export const ATLASSIAN_MCP_DEFAULT_SCOPES = [
   "read:confluence:agent-interface", "read:jira:agent-interface",
   "search:confluence:agent-interface", "search:jira:agent-interface",
+  "write:confluence:agent-interface", "write:jira:agent-interface",
 ];
 // Fields each type takes besides `type`, sorted.
 // Microsoft: tenantId is the tester's own Entra tenant; clientId and clientSecret belong to the
@@ -481,5 +486,69 @@ export async function seedConnectors(db, connectors, encodedKey) {
           metadata: { operation },
         },
       });
+  }
+}
+
+const skillsDir = new URL("./skills/", import.meta.url);
+
+/** The connector skills in bootstrap/skills, in Weldall's IaC skill format. */
+export function trialSkills(dir = skillsDir) {
+  return readdirSync(dir)
+    .filter((file) => file.endsWith(".yml"))
+    .sort()
+    .flatMap((file) => Object.values(parseYaml(readFileSync(new URL(file, dir), "utf8")).skills));
+}
+
+/**
+ * Skills with the same row and audit record as Weldall's admin path writes. Inserts each skill
+ * whose slug is free; a skill that depends on an MCP connector only while that connector exists.
+ */
+export async function seedSkills(db, skills) {
+  const requestId = `${actor}:${randomUUID()}`;
+  for (const skill of skills) {
+    if (await db.skill.findUnique({ where: { slug: skill.slug } })) continue;
+    const mcpDependencies = (skill.mcpDependencies ?? []).map((dependency) => ({
+      ...dependency,
+      tools: [...new Set(dependency.tools)].sort(),
+    }));
+    const keys = mcpDependencies.flatMap((dependency) => dependency.connectorKey ?? []);
+    if ((await db.connector.count({ where: { key: { in: keys } } })) < keys.length) continue;
+    const created = await db.skill.create({
+      data: {
+        slug: skill.slug,
+        title: skill.title,
+        content: skill.content,
+        requiredScopes: skill.requiredScopes ?? [],
+        mcpDependencies,
+        visibility: skill.visibility ?? "DEFAULT",
+        ...(skill.meta ? { meta: skill.meta } : {}),
+        createdBy: actor,
+        updatedBy: actor,
+      },
+    });
+    await db.auditEvent.create({
+      data: {
+        schemaVersion: 1,
+        eventType: "skill.created",
+        actorType: "machine",
+        actorId: actor,
+        requestId,
+        outcome: "success",
+        subjectType: "skill",
+        subjectId: created.id,
+        // Weldall's skill snapshot: the content as hash, scopes sorted.
+        metadata: {
+          slug: created.slug,
+          title: created.title,
+          requiredScopes: [...created.requiredScopes].sort(),
+          visibility: created.visibility,
+          meta: created.meta,
+          lastUpdatedAt: created.lastUpdatedAt,
+          contentSha256: createHash("sha256").update(created.content).digest("hex"),
+          mcpDependencies,
+          version: created.version,
+        },
+      },
+    });
   }
 }
