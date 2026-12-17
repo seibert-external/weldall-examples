@@ -358,8 +358,7 @@ export const MICROSOFT_SCOPES = [
   "Mail.Read", "Mail.ReadWrite", "Mail.Send", "OnlineMeetingTranscript.Read.All",
   "OnlineMeetings.Read", "Sites.Read.All", "Tasks.Read", "Tasks.ReadWrite", "Team.ReadBasic.All",
 ];
-// Scopes Weldall offers for Atlassian MCP. Preselected for a person: reading and searching; writing
-// is a deliberate choice when connecting.
+// Scopes Weldall offers for Atlassian MCP.
 export const ATLASSIAN_MCP_SCOPES = [
   "delete:jira:agent-interface", "manage:jira:agent-interface", "read:confluence:agent-interface",
   "read:jira:agent-interface", "search:confluence:agent-interface", "search:jira:agent-interface",
@@ -512,10 +511,8 @@ export async function seedSkills(db, skills) {
       ...dependency,
       tools: [...new Set(dependency.tools)].sort(),
     }));
-    let missing = false;
-    for (const { connectorKey } of mcpDependencies)
-      if (!(await db.connector.findUnique({ where: { key: connectorKey } }))) missing = true;
-    if (missing) continue;
+    const keys = mcpDependencies.flatMap((dependency) => dependency.connectorKey ?? []);
+    if ((await db.connector.count({ where: { key: { in: keys } } })) < keys.length) continue;
     const created = await db.skill.create({
       data: {
         slug: skill.slug,
