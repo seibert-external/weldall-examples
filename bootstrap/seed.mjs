@@ -364,7 +364,7 @@ export const ATLASSIAN_MCP_SCOPES = [
   "read:jira:agent-interface", "search:confluence:agent-interface", "search:jira:agent-interface",
   "write:confluence:agent-interface", "write:jira:agent-interface",
 ];
-// Trials connect without a scope page, so writing is preselected: testers try the full workflow.
+// Trials preselect writing so testers try the full workflow in Jira and Confluence.
 export const ATLASSIAN_MCP_DEFAULT_SCOPES = [
   "read:confluence:agent-interface", "read:jira:agent-interface",
   "search:confluence:agent-interface", "search:jira:agent-interface",
