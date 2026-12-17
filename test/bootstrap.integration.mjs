@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
-import { seedDemo, seedTrial, DEMO_SCOPES } from "../bootstrap/seed.mjs";
+import { seedDemo, seedSkills, seedTrial, trialSkills, DEMO_SCOPES } from "../bootstrap/seed.mjs";
 
 const db = new PrismaClient();
 const env = {
@@ -182,12 +182,21 @@ try {
   assert.equal(directory.enabled, true);
   assert.deepEqual(await grantsOf("company"), ["llm-proxy:key", "weldall:login"]);
   assert.equal(await db.emailScopeGrant.count({ where: { assignmentId: owner.id } }), 2, "no email grants touched");
+  // Connector skills come with the defaults; the Atlassian one only while its connector exists.
+  const skillSlugs = async () => (await db.skill.findMany({ where: { createdBy: "weldall-demo-bootstrap" }, orderBy: { slug: "asc" } })).map((x) => x.slug);
+  assert.deepEqual(await skillSlugs(), ["google-workspace", "microsoft-365.read", "microsoft-365.write"]);
+  const skillAudits = await db.auditEvent.findMany({ where: { eventType: "skill.created", actorId: "weldall-demo-bootstrap" } });
+  assert.equal(skillAudits.length, 3);
+  assert.match(skillAudits[0].metadata.contentSha256, /^[0-9a-f]{64}$/);
+  // A skill the admin deletes stays deleted on the next run.
+  await db.skill.delete({ where: { slug: "google-workspace" } });
   // The admin turns the directory off and sets another policy: a redeploy keeps both.
   await db.groupProvider.update({ where: { id: directory.id }, data: { enabled: false } });
   const adminPolicy = { version: 1, shell: false };
   await db.cliSettings.update({ where: { id: "default" }, data: { policy: adminPolicy } });
   await seedTrial(db, trialEnv);
   assert.deepEqual((await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } })).policy, adminPolicy);
+  assert.deepEqual(await skillSlugs(), ["microsoft-365.read", "microsoft-365.write"]);
   assert.equal((await db.groupProvider.findUniqueOrThrow({ where: { id: directory.id } })).enabled, false);
   await assert.rejects(seedTrial(db, { ...trialEnv, LLM_ORIGIN: env.WELDALL_ISSUER }), /distinct public origins/);
 
@@ -237,8 +246,14 @@ try {
   assert.deepEqual(again.map(({ updatedAt, enabled, ...x }) => x), connectors.map(({ updatedAt, enabled, ...x }) => x));
   assert.equal(again[0].enabled, false);
   assert.equal(await db.auditEvent.count(), auditsBefore + 3);
+  // With the Atlassian MCP connector present, its skill is seeded with sorted, unique tools.
+  await seedSkills(db, trialSkills().filter((x) => x.slug === "atlassian.mcp"));
+  const atlassian = await db.skill.findUniqueOrThrow({ where: { slug: "atlassian.mcp" } });
+  assert.equal(atlassian.visibility, "HIDDEN_IF_UNALLOWED");
+  assert.equal(atlassian.mcpDependencies[0].connectorKey, "atlassian-mcp");
+  assert.deepEqual(atlassian.mcpDependencies[0].tools, [...atlassian.mcpDependencies[0].tools].sort());
   console.log(
-    "PASS bootstrap: catalog scheduling, configuration locks, idempotency, versioned grants, immutable audience, prefix isolation, admin untouched, trial defaults once, trial connectors once.",
+    "PASS bootstrap: catalog scheduling, configuration locks, idempotency, versioned grants, immutable audience, prefix isolation, admin untouched, trial defaults once, trial connectors once, trial skills once.",
   );
 } finally {
   await db.$disconnect();

@@ -144,6 +144,7 @@ Build-time: none. All variables are runtime variables.
 | `TRIAL_ID` | no | provisioning, optional | The control app's trial id; events go to distinct id `weldall-trial:<TRIAL_ID>`; required with the key |
 | `TRIAL_CONNECTORS` | yes | provisioning, default `[]` | Connectors the bootstrap creates, [below](#connectors) |
 | `WELDALL_CLIENT_DOWNLOAD_URL` | no | provisioning, optional | HTTPS link to the Weldall app download, shown on `/start` (Weldall releases with `/start`); empty: "Your admin provides the Weldall app." |
+| `WELDALL_CLIENT_DOWNLOADS` | no | provisioning, optional | JSON array of `{os, arch?, label?, url}` with `os` one of `mac`, `windows`, `linux` and an HTTPS `url`; `/start` offers the visitor's platform first. Replaces `WELDALL_CLIENT_DOWNLOAD_URL` on `/start` when set (Weldall releases with per-platform downloads). |
 | `POSTGRES_PASSWORD` | yes | `generate-env.mjs` | Database password |
 | `REDIS_PASSWORD` | yes | `generate-env.mjs` | Redis password |
 | `BETTER_AUTH_SECRET` | yes | `generate-env.mjs` | Session secret |
