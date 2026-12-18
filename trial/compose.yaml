@@ -232,6 +232,8 @@ services:
       DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
       WELDALL_CREDENTIAL_ENCRYPTION_KEY: ${WELDALL_CREDENTIAL_ENCRYPTION_KEY:?Required}
       TRIAL_CONNECTORS: ${TRIAL_CONNECTORS:-[]}
+      # The Google connector accepts only accounts of these domains.
+      WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}
 
 volumes:
   postgres-data:
