@@ -93,7 +93,6 @@ test("TRIAL_CONNECTORS: every invalid value throws a plain Error naming the vari
     );
 });
 
-
 test("seal matches Weldall's fixed encryption and binds the connector id", () => {
   const key = Buffer.from(encodedKey, "base64");
   const sealed = seal("connector-1", "hello", encodedKey);
