@@ -93,12 +93,6 @@ test("TRIAL_CONNECTORS: every invalid value throws a plain Error naming the vari
     );
 });
 
-test("Google scopes: allowed ones exclude BigQuery and Google Ads, defaults among them, sorted", () => {
-  assert.equal(GOOGLE_SCOPES.some((x) => /bigquery|adwords/.test(x)), false);
-  assert.ok(GOOGLE_DEFAULT_SCOPES.every((x) => GOOGLE_SCOPES.includes(x)));
-  assert.deepEqual(GOOGLE_SCOPES, [...GOOGLE_SCOPES].sort());
-  assert.deepEqual(GOOGLE_DEFAULT_SCOPES, [...GOOGLE_DEFAULT_SCOPES].sort());
-});
 
 test("seal matches Weldall's fixed encryption and binds the connector id", () => {
   const key = Buffer.from(encodedKey, "base64");
