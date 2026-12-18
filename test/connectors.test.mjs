@@ -4,6 +4,8 @@ import { test } from "node:test";
 import {
   ATLASSIAN_MCP_DEFAULT_SCOPES,
   ATLASSIAN_MCP_SCOPES,
+  GOOGLE_DEFAULT_SCOPES,
+  GOOGLE_SCOPES,
   MICROSOFT_SCOPES,
   connectorRows,
   parseTrialConnectors,
@@ -14,6 +16,10 @@ const tenantId = "8f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
 const clientId = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const clientSecret = "trial~SECRET~value~that~must~never~appear";
 const encodedKey = randomBytes(32).toString("base64");
+const googleClientId = "123456789012-abc.apps.googleusercontent.com";
+const redirectUri = "https://try.example/oauth/google/callback";
+const domains = "acme.example, Sub.Acme.example acme.example";
+const allowedEmailDomains = ["acme.example", "sub.acme.example"];
 
 // Weldall's unseal for its sealing format, with the key passed in.
 function unseal(purpose, id, value, key) {
@@ -39,13 +45,24 @@ test("TRIAL_CONNECTORS: both entries parse, GUIDs normalized like Weldall's conf
   );
 });
 
+test("TRIAL_CONNECTORS: google takes the company domains as Weldall parses them", () => {
+  assert.deepEqual(
+    parseTrialConnectors(
+      JSON.stringify([{ type: "google", clientId: ` ${googleClientId} `, clientSecret: ` ${clientSecret} `, redirectUri }]),
+      domains,
+    ),
+    [{ type: "google", clientId: googleClientId, clientSecret, redirectUri, allowedEmailDomains }],
+  );
+});
+
 test("TRIAL_CONNECTORS: every invalid value throws a plain Error naming the variable, never the secret", () => {
   const ms = { type: "microsoft", tenantId, clientId, clientSecret };
+  const gc = { type: "google", clientId: googleClientId, clientSecret, redirectUri };
   const invalid = {
     "invalid JSON": `[{"type":"microsoft","clientSecret":"${clientSecret}"`,
     "not an array": JSON.stringify(ms),
     "entry not an object": JSON.stringify([clientSecret]),
-    "unknown type": JSON.stringify([{ type: "google", clientSecret }]),
+    "unknown type": JSON.stringify([{ type: "slack", clientSecret }]),
     "type with secret": JSON.stringify([{ type: clientSecret }]),
     "duplicate type": JSON.stringify([ms, ms]),
     "extra field on microsoft": JSON.stringify([{ ...ms, allowedScopes: ["Mail.Send"] }]),
@@ -55,13 +72,24 @@ test("TRIAL_CONNECTORS: every invalid value throws a plain Error naming the vari
     "secret too long": JSON.stringify([{ ...ms, clientSecret: "x".repeat(10_001) }]),
     "tenant alias": JSON.stringify([{ ...ms, tenantId: "organizations" }]),
     "client not a GUID": JSON.stringify([{ ...ms, clientId: `${clientId}0` }]),
+    "google without redirectUri": JSON.stringify([{ ...gc, redirectUri: undefined }]),
+    "google with tenantId": JSON.stringify([{ ...gc, tenantId }]),
+    "google redirectUri over http": JSON.stringify([{ ...gc, redirectUri: redirectUri.replace("https", "http") }]),
+    "google empty clientId": JSON.stringify([{ ...gc, clientId: " " }]),
+    "google empty secret": JSON.stringify([{ ...gc, clientSecret: "" }]),
   };
   for (const [name, value] of Object.entries(invalid))
     assert.throws(
-      () => parseTrialConnectors(value),
+      () => parseTrialConnectors(value, domains),
       (error) =>
         error.constructor === Error && error.message.startsWith("TRIAL_CONNECTORS ") && !error.message.includes("trial~SECRET"),
       name,
+    );
+  // Without valid company domains the operator's app would admit any Google account.
+  for (const value of ["", " , ", "trial~SECRET", Array.from({ length: 51 }, (_, i) => `d${i}.example`).join()])
+    assert.throws(
+      () => parseTrialConnectors(JSON.stringify([gc]), value),
+      (error) => error.message.includes("WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS") && !error.message.includes("trial~SECRET"),
     );
 });
 
@@ -80,10 +108,14 @@ test("seal matches Weldall's fixed encryption and binds the connector id", () =>
 
 test("connector rows: what Weldall's admin UI writes for the same input", () => {
   const rows = connectorRows(
-    [{ type: "atlassian-mcp" }, { type: "microsoft", tenantId, clientId, clientSecret }],
+    [
+      { type: "atlassian-mcp" },
+      { type: "microsoft", tenantId, clientId, clientSecret },
+      { type: "google", clientId: googleClientId, clientSecret, redirectUri, allowedEmailDomains },
+    ],
     encodedKey,
   );
-  const [atlassian, microsoft] = rows;
+  const [atlassian, microsoft, google] = rows;
   assert.deepEqual(atlassian.operations, ["connector.saved"]);
   assert.deepEqual(microsoft.operations, ["connector.saved", "secret.provisioned"]);
   const { id: atlassianId, ...atlassianRow } = atlassian.row;
@@ -117,5 +149,24 @@ test("connector rows: what Weldall's admin UI writes for the same input", () => 
     JSON.stringify({ clientSecret }),
   );
   assert.throws(() => unseal("connector-provider-secrets", atlassianId, encryptedProviderSecrets, key));
+  const { id: googleId, encryptedProviderSecrets: googleSecrets, ...googleRow } = google.row;
+  assert.deepEqual(google.operations, ["connector.saved", "secret.provisioned"]);
+  assert.deepEqual(googleRow, {
+    key: "google-workspace",
+    name: "Google Workspace",
+    providerType: "google",
+    enabled: true,
+    envelopeProvider: "LOCAL_ENV",
+    providerConfig: {
+      clientId: googleClientId,
+      redirectUri,
+      allowedEmailDomains,
+      allowedScopes: GOOGLE_SCOPES,
+      defaultScopes: GOOGLE_DEFAULT_SCOPES,
+    },
+    createdBy: "weldall-demo-bootstrap",
+    updatedBy: "weldall-demo-bootstrap",
+  });
+  assert.equal(unseal("connector-provider-secrets", googleId, googleSecrets, key), JSON.stringify({ clientSecret }));
   assert.equal(JSON.stringify(rows).includes(clientSecret), false, "the secret is only stored sealed");
 });

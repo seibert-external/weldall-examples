@@ -205,8 +205,15 @@ try {
   const clientSecret = randomBytes(24).toString("base64url");
   const connectorsEnv = {
     ...trialEnv,
+    WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS: "acme.example",
     TRIAL_CONNECTORS: JSON.stringify([
       { type: "atlassian-mcp" },
+      {
+        type: "google",
+        clientId: "123456789012-abc.apps.googleusercontent.com",
+        clientSecret,
+        redirectUri: "https://try.example/oauth/google/callback",
+      },
       {
         type: "microsoft",
         tenantId: "8f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f",
@@ -222,30 +229,34 @@ try {
   const connectors = await db.connector.findMany({ orderBy: { key: "asc" }, include: { requiredScopes: true } });
   assert.deepEqual(connectors.map((x) => [x.key, x.name, x.providerType, x.enabled, x.envelopeProvider, x.version]), [
     ["atlassian-mcp", "Atlassian", "atlassian-mcp", true, "LOCAL_ENV", 1],
+    ["google-workspace", "Google Workspace", "google", true, "LOCAL_ENV", 1],
     ["microsoft", "Microsoft 365", "microsoft", true, "LOCAL_ENV", 1],
   ]);
   assert.ok(connectors.every((x) => x.requiredScopes.length === 0), "every signed-in person may connect");
   assert.equal(connectors[0].encryptedProviderSecrets, null, "Atlassian MCP registers its client itself");
   const audits = await db.auditEvent.findMany({ where: { eventType: "connector.configuration" }, orderBy: { id: "asc" } });
-  assert.equal(await db.auditEvent.count(), auditsBefore + 3);
+  assert.equal(await db.auditEvent.count(), auditsBefore + 5);
+  assert.deepEqual(connectors[1].providerConfig.allowedEmailDomains, ["acme.example"]);
   assert.deepEqual(
     audits.map((x) => [x.subjectType, x.subjectId, x.metadata.operation, x.outcome, x.actorType]).sort(),
     [
       ["connector", connectors[0].id, "connector.saved", "success", "machine"],
       ["connector", connectors[1].id, "connector.saved", "success", "machine"],
       ["connector", connectors[1].id, "secret.provisioned", "success", "machine"],
+      ["connector", connectors[2].id, "connector.saved", "success", "machine"],
+      ["connector", connectors[2].id, "secret.provisioned", "success", "machine"],
     ].sort(),
   );
   // A redeploy, even with another secret, changes nothing; an admin's connector with the key stays.
   await db.connector.update({ where: { key: "atlassian-mcp" }, data: { enabled: false } });
   await seedTrial(db, {
     ...connectorsEnv,
-    TRIAL_CONNECTORS: connectorsEnv.TRIAL_CONNECTORS.replace(clientSecret, randomBytes(24).toString("base64url")),
+    TRIAL_CONNECTORS: connectorsEnv.TRIAL_CONNECTORS.replaceAll(clientSecret, randomBytes(24).toString("base64url")),
   });
   const again = await db.connector.findMany({ orderBy: { key: "asc" }, include: { requiredScopes: true } });
   assert.deepEqual(again.map(({ updatedAt, enabled, ...x }) => x), connectors.map(({ updatedAt, enabled, ...x }) => x));
   assert.equal(again[0].enabled, false);
-  assert.equal(await db.auditEvent.count(), auditsBefore + 3);
+  assert.equal(await db.auditEvent.count(), auditsBefore + 5);
   // With the Atlassian MCP connector present, its skill is seeded with sorted, unique tools.
   await seedSkills(db, trialSkills().filter((x) => x.slug === "atlassian.mcp"));
   const atlassian = await db.skill.findUniqueOrThrow({ where: { slug: "atlassian.mcp" } });

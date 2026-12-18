@@ -300,7 +300,7 @@ export async function seedTrial(db, env) {
     throw new Error("Weldall and the model relay require distinct public origins");
   const providerId = "weldall-trial-company";
   const credential = encryptProviderToken(providerId, env.DEMO_GROUP_PROVIDER_TOKEN, env.WELDALL_CREDENTIAL_ENCRYPTION_KEY);
-  const connectors = parseTrialConnectors(env.TRIAL_CONNECTORS);
+  const connectors = parseTrialConnectors(env.TRIAL_CONNECTORS, env.WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS);
   return db.$transaction(async (tx) => {
     await lockConfiguration(tx);
     await seedResource(tx, relay);
@@ -370,14 +370,38 @@ export const ATLASSIAN_MCP_DEFAULT_SCOPES = [
   "search:confluence:agent-interface", "search:jira:agent-interface",
   "write:confluence:agent-interface", "write:jira:agent-interface",
 ];
+// Scopes Weldall offers for Google except BigQuery and Google Ads, which act on company datasets and
+// ad spend rather than a person's own work. Sorted, as Weldall stores them; the required identity scopes are implied.
+const google = "https://www.googleapis.com/auth/";
+export const GOOGLE_SCOPES = [
+  "calendar", "calendar.events", "calendar.readonly", "chat.messages.create", "chat.messages.readonly",
+  "chat.spaces.readonly", "documents", "drive.file", "drive.readonly", "gmail.modify", "gmail.readonly",
+  "gmail.send", "spreadsheets", "tasks",
+].map((scope) => google + scope);
+// Trials preselect reading mail and files plus editing events, documents and sheets.
+export const GOOGLE_DEFAULT_SCOPES = [
+  "calendar.events", "calendar.readonly", "documents", "drive.readonly", "gmail.readonly", "spreadsheets",
+].map((scope) => google + scope);
 // Fields each type takes besides `type`, sorted.
 // Microsoft: tenantId is the tester's own Entra tenant; clientId and clientSecret belong to the
 // operator's multi-tenant app. People of the tester's tenant connect once their admin consented.
-const TRIAL_CONNECTOR_FIELDS = { "atlassian-mcp": [], microsoft: ["clientId", "clientSecret", "tenantId"] };
+// Google: clientId and clientSecret belong to the operator's app; redirectUri is the operator's
+// callback that forwards to this instance.
+const TRIAL_CONNECTOR_FIELDS = {
+  "atlassian-mcp": [],
+  google: ["clientId", "clientSecret", "redirectUri"],
+  microsoft: ["clientId", "clientSecret", "tenantId"],
+};
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// Weldall's domain format for login domains.
+const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-/** TRIAL_CONNECTORS as a list of connectors; errors name the problem, never a value. */
-export function parseTrialConnectors(value = "[]") {
+/**
+ * TRIAL_CONNECTORS as a list of connectors; errors name the problem, never a value. Google takes the
+ * company domains (WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS, parsed as Weldall does), so only
+ * accounts of the company connect through the operator's app.
+ */
+export function parseTrialConnectors(value = "[]", emailDomains = "") {
   const fail = (problem) => {
     throw new Error(`TRIAL_CONNECTORS ${problem}`);
   };
@@ -393,13 +417,29 @@ export function parseTrialConnectors(value = "[]") {
     const at = `entry ${index}`;
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) fail(`${at} must be an object`);
     const { type, ...fields } = entry;
-    if (!Object.hasOwn(TRIAL_CONNECTOR_FIELDS, type)) fail(`${at} has an unknown type; use atlassian-mcp or microsoft`);
+    if (!Object.hasOwn(TRIAL_CONNECTOR_FIELDS, type))
+      fail(`${at} has an unknown type; use atlassian-mcp, google or microsoft`);
     if (seen.has(type)) fail(`${at} repeats type ${type}`);
     seen.add(type);
     const expected = TRIAL_CONNECTOR_FIELDS[type];
     if (Object.keys(fields).sort().join() !== expected.join())
       fail(`${at} (${type}) takes exactly the fields ${["type", ...expected].join(", ")}`);
     if (type === "atlassian-mcp") return { type };
+    const clientSecret = typeof fields.clientSecret === "string" ? fields.clientSecret.trim() : "";
+    if (!clientSecret || clientSecret.length > 10_000)
+      fail(`${at} (${type}) clientSecret must be a non-empty string of at most 10000 characters`);
+    if (type === "google") {
+      const clientId = typeof fields.clientId === "string" ? fields.clientId.trim() : "";
+      if (!clientId || clientId.length > 500)
+        fail(`${at} (${type}) clientId must be a non-empty string of at most 500 characters`);
+      const redirectUri = typeof fields.redirectUri === "string" ? fields.redirectUri.trim() : "";
+      if (!URL.canParse(redirectUri) || new URL(redirectUri).protocol !== "https:" || redirectUri.length > 2000)
+        fail(`${at} (${type}) redirectUri must be an https URL of at most 2000 characters`);
+      const allowedEmailDomains = [...new Set(emailDomains.toLowerCase().split(/[\s,]+/).filter(Boolean))];
+      if (!allowedEmailDomains.length || allowedEmailDomains.length > 50 || !allowedEmailDomains.every((x) => DOMAIN.test(x)))
+        fail(`${at} (${type}) needs WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS with 1 to 50 valid domains`);
+      return { type, clientId, clientSecret, redirectUri, allowedEmailDomains };
+    }
     // Normalized as Weldall accepts them: trimmed, GUIDs lowercased.
     const guid = (name) => {
       const id = typeof fields[name] === "string" ? fields[name].trim().toLowerCase() : "";
@@ -408,9 +448,6 @@ export function parseTrialConnectors(value = "[]") {
     };
     const tenantId = guid("tenantId");
     const clientId = guid("clientId");
-    const clientSecret = typeof fields.clientSecret === "string" ? fields.clientSecret.trim() : "";
-    if (!clientSecret || clientSecret.length > 10_000)
-      fail(`${at} (${type}) clientSecret must be a non-empty string of at most 10000 characters`);
     return { type, tenantId, clientId, clientSecret };
   });
 }
@@ -432,7 +469,7 @@ export function seal(id, value, encodedKey) {
 
 /** The rows and audit operations Weldall's save path creates; the client secret only sealed. */
 export function connectorRows(connectors, encodedKey) {
-  return connectors.map(({ type, clientSecret, tenantId, clientId }) => {
+  return connectors.map(({ type, clientSecret, tenantId, clientId, redirectUri, allowedEmailDomains }) => {
     // As Weldall does: a random UUID id, and the secret sealed as JSON under that id.
     const id = randomUUID();
     const encryptedProviderSecrets = clientSecret === undefined
@@ -441,13 +478,25 @@ export function connectorRows(connectors, encodedKey) {
     return {
       row: {
         id,
-        ...(type === "microsoft"
-          ? { key: "microsoft", name: "Microsoft 365", providerConfig: { tenantId, clientId, allowedScopes: MICROSOFT_SCOPES } }
-          : {
-              key: "atlassian-mcp",
-              name: "Atlassian",
-              providerConfig: { allowedScopes: ATLASSIAN_MCP_SCOPES, defaultScopes: ATLASSIAN_MCP_DEFAULT_SCOPES },
-            }),
+        ...{
+          "atlassian-mcp": {
+            key: "atlassian-mcp",
+            name: "Atlassian",
+            providerConfig: { allowedScopes: ATLASSIAN_MCP_SCOPES, defaultScopes: ATLASSIAN_MCP_DEFAULT_SCOPES },
+          },
+          google: {
+            key: "google-workspace",
+            name: "Google Workspace",
+            providerConfig: {
+              clientId,
+              redirectUri,
+              allowedEmailDomains,
+              allowedScopes: GOOGLE_SCOPES,
+              defaultScopes: GOOGLE_DEFAULT_SCOPES,
+            },
+          },
+          microsoft: { key: "microsoft", name: "Microsoft 365", providerConfig: { tenantId, clientId, allowedScopes: MICROSOFT_SCOPES } },
+        }[type],
         providerType: type,
         enabled: true,
         envelopeProvider: "LOCAL_ENV",

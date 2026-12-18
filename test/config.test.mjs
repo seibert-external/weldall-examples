@@ -46,11 +46,11 @@ test("secret generation uses unique keys, safe mode, and refuses overwrite", asy
     assert.notEqual(env.WELDALL_CONNECTOR_KEK, env.WELDALL_CREDENTIAL_ENCRYPTION_KEY);
   }));
 
-test("Compose pins Weldall 0.23.1 and drops removed login variables", async () => {
+test("Compose pins Weldall 0.25.0 and drops removed login variables", async () => {
   const compose = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
   assert.match(
     compose,
-    /&weldall-source https:\/\/github\.com\/seibert-external\/weldall\.git#f48ee9575be00e62061ed4307c9ce081b25a0017$/m,
+    /&weldall-source https:\/\/github\.com\/seibert-external\/weldall\.git#5457b22099bfd68aa591ba61e5329844215e65ec$/m,
   );
   for (const removed of [
     "GOOGLE_CLIENT_ID",
