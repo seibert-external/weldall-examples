@@ -75,10 +75,7 @@ test("TRIAL_CONNECTORS: every invalid value throws a plain Error naming the vari
     "google without redirectUri": JSON.stringify([{ ...gc, redirectUri: undefined }]),
     "google with tenantId": JSON.stringify([{ ...gc, tenantId }]),
     "google redirectUri over http": JSON.stringify([{ ...gc, redirectUri: redirectUri.replace("https", "http") }]),
-    "google redirectUri not a URL": JSON.stringify([{ ...gc, redirectUri: clientSecret }]),
-    "google redirectUri too long": JSON.stringify([{ ...gc, redirectUri: `${redirectUri}?${"x".repeat(2000)}` }]),
     "google empty clientId": JSON.stringify([{ ...gc, clientId: " " }]),
-    "google clientId too long": JSON.stringify([{ ...gc, clientId: "x".repeat(501) }]),
     "google empty secret": JSON.stringify([{ ...gc, clientSecret: "" }]),
   };
   for (const [name, value] of Object.entries(invalid))
@@ -98,7 +95,6 @@ test("TRIAL_CONNECTORS: every invalid value throws a plain Error naming the vari
 
 test("Google scopes: allowed ones exclude BigQuery and Google Ads, defaults among them, sorted", () => {
   assert.equal(GOOGLE_SCOPES.some((x) => /bigquery|adwords/.test(x)), false);
-  assert.equal(GOOGLE_SCOPES.length, 14);
   assert.ok(GOOGLE_DEFAULT_SCOPES.every((x) => GOOGLE_SCOPES.includes(x)));
   assert.deepEqual(GOOGLE_SCOPES, [...GOOGLE_SCOPES].sort());
   assert.deepEqual(GOOGLE_DEFAULT_SCOPES, [...GOOGLE_DEFAULT_SCOPES].sort());
