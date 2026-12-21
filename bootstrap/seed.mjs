@@ -371,11 +371,12 @@ export const ATLASSIAN_MCP_DEFAULT_SCOPES = [
   "write:confluence:agent-interface", "write:jira:agent-interface",
 ];
 // Scopes Weldall offers for Google except BigQuery and Google Ads, which act on company datasets and
-// ad spend rather than a person's own work. Sorted, as Weldall stores them; the required identity scopes are implied.
+// ad spend rather than a person's own work, and except gmail.modify and full calendar, which no task
+// needs beyond the narrower scopes. Sorted, as Weldall stores them; the required identity scopes are implied.
 const google = "https://www.googleapis.com/auth/";
 export const GOOGLE_SCOPES = [
-  "calendar", "calendar.events", "calendar.readonly", "chat.messages.create", "chat.messages.readonly",
-  "chat.spaces.readonly", "documents", "drive.file", "drive.readonly", "gmail.modify", "gmail.readonly",
+  "calendar.events", "calendar.readonly", "chat.messages.create", "chat.messages.readonly",
+  "chat.spaces.readonly", "documents", "drive.file", "drive.readonly", "gmail.readonly",
   "gmail.send", "spreadsheets", "tasks",
 ].map((scope) => google + scope);
 // Trials preselect reading mail and files plus editing events, documents and sheets.
