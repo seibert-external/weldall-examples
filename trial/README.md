@@ -134,7 +134,7 @@ into that list too.
 | `WELDALL_INSTALL_OIDC_ISSUER` | no | provisioning | OIDC issuer of the login provider |
 | `WELDALL_INSTALL_OIDC_CLIENT_ID` | no | provisioning | OIDC client id |
 | `WELDALL_INSTALL_OIDC_CLIENT_SECRET` | yes | provisioning | OIDC client secret |
-| `WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS` | no | provisioning | Company domain(s), comma-separated: who may sign in, use models and connect the Google connector |
+| `WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS` | no | provisioning | Company domain(s), comma-separated: who may sign in, use models and connect the Google and Atlassian connectors |
 | `LLM_UPSTREAM_KEY` | yes | provisioning | SeibertGPT key of this instance |
 | `LLM_UPSTREAM_URL` | no | default `https://api.seibert.ai/v1` | OpenAI-compatible upstream |
 | `LLM_UPSTREAM_MODEL` | no | default `deepseek-v4-flash` | Upstream model alias |
@@ -164,12 +164,13 @@ into that list too.
 tester needs no own OAuth app. Every signed-in person of the company may connect (no required
 scopes). Each connector is created once, when no connector with its key exists: a redeploy, also
 with another secret, changes nothing, and a connector the admin changed stays. One the admin
-deleted comes back with the next redeploy. Rotating the Microsoft or Google client secret therefore needs the
+deleted comes back with the next redeploy. Rotating the Microsoft, Google or Atlassian client secret therefore needs the
 connector secret updated in each running trial instance's admin UI; a redeploy does not overwrite it.
 
 | Entry | Connector |
 |---|---|
 | `{"type":"atlassian-mcp"}` | `atlassian-mcp` "Atlassian": every Atlassian MCP permission allowed, reading and searching preselected; the client registers itself on the first connect |
+| `{"type":"atlassian","clientId":"<id>","clientSecret":"<secret>","redirectUri":"https://<host>/<path>"}` | `atlassian` "Atlassian": `clientId` and `clientSecret` belong to the operator's Atlassian OAuth 2.0 (3LO) app; `redirectUri` is its registered callback, which forwards to this instance. Only Atlassian accounts of `WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS` can connect, to any Jira and Confluence site they reach. The classic scopes for reading, searching and writing in Jira and Confluence are allowed (no project or global administration); reading and searching are preselected. The secret is stored sealed with `WELDALL_CREDENTIAL_ENCRYPTION_KEY` |
 | `{"type":"microsoft","tenantId":"<guid>","clientId":"<guid>","clientSecret":"<secret>"}` | `microsoft` "Microsoft 365": `tenantId` is the tester's own Entra tenant; `clientId` and `clientSecret` belong to the operator's multi-tenant Entra app. People of the tester's tenant connect, once the tester's admin consented to the operator's app. Every delegated permission Weldall offers except `Sites.Selected` is allowed; the operator's app must have exactly these consented. The secret is stored sealed with `WELDALL_CREDENTIAL_ENCRYPTION_KEY` |
 | `{"type":"google","clientId":"<id>","clientSecret":"<secret>","redirectUri":"https://<host>/<path>"}` | `google-workspace` "Google Workspace": `clientId` and `clientSecret` belong to the operator's Google OAuth app; `redirectUri` is its registered callback, which forwards to this instance. Only Google accounts of `WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS` can connect. Every permission Weldall offers except BigQuery, Google Ads, `gmail.modify` and full `calendar` is allowed; reading mail and Drive, calendars and events, Docs and Sheets are preselected. The secret is stored sealed with `WELDALL_CREDENTIAL_ENCRYPTION_KEY` |
 

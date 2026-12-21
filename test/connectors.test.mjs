@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { createDecipheriv, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import {
+  ATLASSIAN_DEFAULT_SCOPES,
   ATLASSIAN_MCP_DEFAULT_SCOPES,
   ATLASSIAN_MCP_SCOPES,
+  ATLASSIAN_SCOPES,
   GOOGLE_DEFAULT_SCOPES,
   GOOGLE_SCOPES,
   MICROSOFT_SCOPES,
@@ -20,6 +22,8 @@ const googleClientId = "123456789012-abc.apps.googleusercontent.com";
 const redirectUri = "https://try.example/oauth/google/callback";
 const domains = "acme.example, Sub.Acme.example acme.example";
 const allowedEmailDomains = ["acme.example", "sub.acme.example"];
+const atlassianClientId = "AbCdEf0123456789atlassian";
+const atlassianRedirectUri = "https://try.example/oauth/atlassian/callback";
 
 // Weldall's unseal for its sealing format, with the key passed in.
 function unseal(purpose, id, value, key) {
@@ -55,9 +59,29 @@ test("TRIAL_CONNECTORS: google takes the company domains as Weldall parses them"
   );
 });
 
+test("TRIAL_CONNECTORS: atlassian takes the company domains like google", () => {
+  assert.deepEqual(
+    parseTrialConnectors(
+      JSON.stringify([{ type: "atlassian", clientId: ` ${atlassianClientId} `, clientSecret, redirectUri: atlassianRedirectUri }]),
+      domains,
+    ),
+    [{ type: "atlassian", clientId: atlassianClientId, clientSecret, redirectUri: atlassianRedirectUri, allowedEmailDomains }],
+  );
+});
+
+test("Atlassian scopes: sorted, defaults read and search only and allowed", () => {
+  assert.deepEqual(ATLASSIAN_SCOPES, [...ATLASSIAN_SCOPES].sort());
+  assert.deepEqual(ATLASSIAN_DEFAULT_SCOPES, [...ATLASSIAN_DEFAULT_SCOPES].sort());
+  for (const scope of ATLASSIAN_DEFAULT_SCOPES) {
+    assert.ok(ATLASSIAN_SCOPES.includes(scope), scope);
+    assert.match(scope, /^(read|search):/);
+  }
+});
+
 test("TRIAL_CONNECTORS: every invalid value throws a plain Error naming the variable, never the secret", () => {
   const ms = { type: "microsoft", tenantId, clientId, clientSecret };
   const gc = { type: "google", clientId: googleClientId, clientSecret, redirectUri };
+  const ac = { type: "atlassian", clientId: atlassianClientId, clientSecret, redirectUri: atlassianRedirectUri };
   const invalid = {
     "invalid JSON": `[{"type":"microsoft","clientSecret":"${clientSecret}"`,
     "not an array": JSON.stringify(ms),
@@ -77,6 +101,10 @@ test("TRIAL_CONNECTORS: every invalid value throws a plain Error naming the vari
     "google redirectUri over http": JSON.stringify([{ ...gc, redirectUri: redirectUri.replace("https", "http") }]),
     "google empty clientId": JSON.stringify([{ ...gc, clientId: " " }]),
     "google empty secret": JSON.stringify([{ ...gc, clientSecret: "" }]),
+    "atlassian without redirectUri": JSON.stringify([{ ...ac, redirectUri: undefined }]),
+    "atlassian redirectUri over http": JSON.stringify([{ ...ac, redirectUri: atlassianRedirectUri.replace("https", "http") }]),
+    "atlassian empty clientId": JSON.stringify([{ ...ac, clientId: " " }]),
+    "atlassian empty secret": JSON.stringify([{ ...ac, clientSecret: "" }]),
   };
   for (const [name, value] of Object.entries(invalid))
     assert.throws(
@@ -85,12 +113,13 @@ test("TRIAL_CONNECTORS: every invalid value throws a plain Error naming the vari
         error.constructor === Error && error.message.startsWith("TRIAL_CONNECTORS ") && !error.message.includes("trial~SECRET"),
       name,
     );
-  // Without valid company domains the operator's app would admit any Google account.
+  // Without valid company domains the operator's app would admit any Google or Atlassian account.
   for (const value of ["", " , ", "trial~SECRET", Array.from({ length: 51 }, (_, i) => `d${i}.example`).join()])
-    assert.throws(
-      () => parseTrialConnectors(JSON.stringify([gc]), value),
-      (error) => error.message.includes("WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS") && !error.message.includes("trial~SECRET"),
-    );
+    for (const entry of [gc, ac])
+      assert.throws(
+        () => parseTrialConnectors(JSON.stringify([entry]), value),
+        (error) => error.message.includes("WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS") && !error.message.includes("trial~SECRET"),
+      );
 });
 
 test("seal matches Weldall's fixed encryption and binds the connector id", () => {
@@ -112,10 +141,11 @@ test("connector rows: what Weldall's admin UI writes for the same input", () => 
       { type: "atlassian-mcp" },
       { type: "microsoft", tenantId, clientId, clientSecret },
       { type: "google", clientId: googleClientId, clientSecret, redirectUri, allowedEmailDomains },
+      { type: "atlassian", clientId: atlassianClientId, clientSecret, redirectUri: atlassianRedirectUri, allowedEmailDomains },
     ],
     encodedKey,
   );
-  const [atlassian, microsoft, google] = rows;
+  const [atlassian, microsoft, google, atlassianApp] = rows;
   assert.deepEqual(atlassian.operations, ["connector.saved"]);
   assert.deepEqual(microsoft.operations, ["connector.saved", "secret.provisioned"]);
   const { id: atlassianId, ...atlassianRow } = atlassian.row;
@@ -168,5 +198,26 @@ test("connector rows: what Weldall's admin UI writes for the same input", () => 
     updatedBy: "weldall-demo-bootstrap",
   });
   assert.equal(unseal("connector-provider-secrets", googleId, googleSecrets, key), JSON.stringify({ clientSecret }));
+  const { id: appId, encryptedProviderSecrets: appSecrets, ...appRow } = atlassianApp.row;
+  assert.deepEqual(atlassianApp.operations, ["connector.saved", "secret.provisioned"]);
+  assert.deepEqual(appRow, {
+    key: "atlassian",
+    name: "Atlassian",
+    providerType: "atlassian",
+    enabled: true,
+    envelopeProvider: "LOCAL_ENV",
+    providerConfig: {
+      clientId: atlassianClientId,
+      grantType: "resource",
+      products: ["confluence", "jira"],
+      redirectUri: atlassianRedirectUri,
+      allowedEmailDomains,
+      allowedScopes: ATLASSIAN_SCOPES,
+      defaultScopes: ATLASSIAN_DEFAULT_SCOPES,
+    },
+    createdBy: "weldall-demo-bootstrap",
+    updatedBy: "weldall-demo-bootstrap",
+  });
+  assert.equal(unseal("connector-provider-secrets", appId, appSecrets, key), JSON.stringify({ clientSecret }));
   assert.equal(JSON.stringify(rows).includes(clientSecret), false, "the secret is only stored sealed");
 });

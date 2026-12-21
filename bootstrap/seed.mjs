@@ -370,6 +370,17 @@ export const ATLASSIAN_MCP_DEFAULT_SCOPES = [
   "search:confluence:agent-interface", "search:jira:agent-interface",
   "write:confluence:agent-interface", "write:jira:agent-interface",
 ];
+// Classic Atlassian OAuth 2.0 (3LO) scopes for reading, searching and writing in Jira and Confluence;
+// no project or global administration. Sorted, as Weldall stores them; offline_access and read:me are implied.
+export const ATLASSIAN_SCOPES = [
+  "read:confluence-content.all", "read:confluence-space.summary", "read:confluence-user", "read:jira-user",
+  "read:jira-work", "search:confluence", "write:confluence-content", "write:jira-work",
+];
+// Trials preselect reading and searching only.
+export const ATLASSIAN_DEFAULT_SCOPES = [
+  "read:confluence-content.all", "read:confluence-space.summary", "read:confluence-user", "read:jira-user",
+  "read:jira-work", "search:confluence",
+];
 // Scopes Weldall offers for Google except BigQuery and Google Ads, which act on company datasets and
 // ad spend rather than a person's own work, and except gmail.modify and full calendar, which no task
 // needs beyond the narrower scopes. Sorted, as Weldall stores them; the required identity scopes are implied.
@@ -386,9 +397,10 @@ export const GOOGLE_DEFAULT_SCOPES = [
 // Fields each type takes besides `type`, sorted.
 // Microsoft: tenantId is the tester's own Entra tenant; clientId and clientSecret belong to the
 // operator's multi-tenant app. People of the tester's tenant connect once their admin consented.
-// Google: clientId and clientSecret belong to the operator's app; redirectUri is the operator's
-// callback that forwards to this instance.
+// Atlassian and Google: clientId and clientSecret belong to the operator's app; redirectUri is the
+// operator's callback that forwards to this instance.
 const TRIAL_CONNECTOR_FIELDS = {
+  atlassian: ["clientId", "clientSecret", "redirectUri"],
   "atlassian-mcp": [],
   google: ["clientId", "clientSecret", "redirectUri"],
   microsoft: ["clientId", "clientSecret", "tenantId"],
@@ -398,7 +410,7 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /**
- * TRIAL_CONNECTORS as a list of connectors; errors name the problem, never a value. Google takes the
+ * TRIAL_CONNECTORS as a list of connectors; errors name the problem, never a value. Atlassian and Google take the
  * company domains (WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS, parsed as Weldall does), so only
  * accounts of the company connect through the operator's app.
  */
@@ -419,7 +431,7 @@ export function parseTrialConnectors(value = "[]", emailDomains = "") {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) fail(`${at} must be an object`);
     const { type, ...fields } = entry;
     if (!Object.hasOwn(TRIAL_CONNECTOR_FIELDS, type))
-      fail(`${at} has an unknown type; use atlassian-mcp, google or microsoft`);
+      fail(`${at} has an unknown type; use atlassian, atlassian-mcp, google or microsoft`);
     if (seen.has(type)) fail(`${at} repeats type ${type}`);
     seen.add(type);
     const expected = TRIAL_CONNECTOR_FIELDS[type];
@@ -429,7 +441,7 @@ export function parseTrialConnectors(value = "[]", emailDomains = "") {
     const clientSecret = typeof fields.clientSecret === "string" ? fields.clientSecret.trim() : "";
     if (!clientSecret || clientSecret.length > 10_000)
       fail(`${at} (${type}) clientSecret must be a non-empty string of at most 10000 characters`);
-    if (type === "google") {
+    if (type === "atlassian" || type === "google") {
       const clientId = typeof fields.clientId === "string" ? fields.clientId.trim() : "";
       if (!clientId || clientId.length > 500)
         fail(`${at} (${type}) clientId must be a non-empty string of at most 500 characters`);
@@ -480,6 +492,20 @@ export function connectorRows(connectors, encodedKey) {
       row: {
         id,
         ...{
+          atlassian: {
+            key: "atlassian",
+            name: "Atlassian",
+            // Any site the person can reach; the email domains limit who connects.
+            providerConfig: {
+              clientId,
+              grantType: "resource",
+              products: ["confluence", "jira"],
+              redirectUri,
+              allowedEmailDomains,
+              allowedScopes: ATLASSIAN_SCOPES,
+              defaultScopes: ATLASSIAN_DEFAULT_SCOPES,
+            },
+          },
           "atlassian-mcp": {
             key: "atlassian-mcp",
             name: "Atlassian",
