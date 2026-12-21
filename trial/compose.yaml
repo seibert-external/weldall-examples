@@ -21,7 +21,6 @@ x-small: &small
   mem_limit: 512m
   cpus: 0.5
   pids_limit: 128
-  security_opt: [no-new-privileges:true]
 # Coolify adds its .env with every variable of the instance to each service (env_file). A key in
 # `environment` wins over env_file, so every service starts from this list and sets only the
 # secrets it uses: a compromised side container does not carry the others. Not empty: Coolify
@@ -88,7 +87,6 @@ services:
     mem_limit: 1g
     cpus: 1
     pids_limit: 256
-    security_opt: [no-new-privileges:true]
     depends_on:
       postgres:
         condition: service_healthy
