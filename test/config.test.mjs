@@ -294,3 +294,18 @@ test("trial client policy: provider weldall, relay key route and host, relay mod
   const demo = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
   assert.equal(demo.includes("run.mjs, trial"), false, "the live demo's policy comes from IaC");
 });
+
+test("trial compose: each service masks every instance secret it does not use", async () => {
+  const { parse } = await import("yaml");
+  const text = await readFile(new URL("../trial/compose.yaml", import.meta.url), "utf8");
+  const readme = await readFile(new URL("../trial/README.md", import.meta.url), "utf8");
+  const compose = parse(text, { merge: true });
+  const masked = Object.keys(compose["x-no-secrets"]);
+  // Every secret of the variable table, the signing keys once per service.
+  const secrets = [...readme.matchAll(/^\| `([^`]+)` \| yes \|/gm)]
+    .flatMap(([, name]) => (name.startsWith("<S>_") ? ["WELDALL", "LLM"].map((s) => name.replace("<S>", s)) : [name]));
+  assert.ok(secrets.length > 10);
+  for (const name of secrets) assert.ok(masked.includes(name), `${name} is not in x-no-secrets`);
+  for (const [service, { environment }] of Object.entries(compose.services))
+    for (const name of masked) assert.ok(Object.hasOwn(environment, name), `${service} does not set ${name}`);
+});

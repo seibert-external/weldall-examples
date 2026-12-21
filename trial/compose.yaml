@@ -21,6 +21,24 @@ x-small: &small
   mem_limit: 512m
   cpus: 0.5
   pids_limit: 128
+# Coolify adds its .env with every variable of the instance to each service (env_file). A key in
+# `environment` wins over env_file, so every service starts from this list and sets only the
+# secrets it uses: a compromised side container does not carry the others. Not empty: Coolify
+# replaces an empty value with the stored one.
+x-no-secrets: &no-secrets
+  POSTGRES_PASSWORD: not-for-this-service
+  REDIS_PASSWORD: not-for-this-service
+  BETTER_AUTH_SECRET: not-for-this-service
+  WELDALL_SETUP_TOKEN: not-for-this-service
+  WELDALL_SIGNING_PRIVATE_JWK: not-for-this-service
+  WELDALL_CREDENTIAL_ENCRYPTION_KEY: not-for-this-service
+  WELDALL_CONNECTOR_KEK: not-for-this-service
+  WELDALL_INSTALL_OIDC_CLIENT_SECRET: not-for-this-service
+  LLM_SIGNING_PRIVATE_JWK: not-for-this-service
+  LLM_UPSTREAM_KEY: not-for-this-service
+  DEMO_GROUP_PROVIDER_TOKEN: not-for-this-service
+  POSTHOG_API_KEY: not-for-this-service
+  TRIAL_CONNECTORS: not-for-this-service
 x-database-url: &database-url postgresql://weldall:${POSTGRES_PASSWORD:?Required}@postgres:5432/weldall
 
 services:
@@ -29,6 +47,7 @@ services:
     restart: unless-stopped
     <<: *small
     environment:
+      <<: *no-secrets
       POSTGRES_DB: weldall
       POSTGRES_USER: weldall
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Required}
@@ -45,6 +64,7 @@ services:
     restart: unless-stopped
     <<: *small
     environment:
+      <<: *no-secrets
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Required}
     # Always fsync accepted proofs and model keys. Eviction or lost AOF would allow replay.
     command:
@@ -71,6 +91,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      <<: *no-secrets
       POSTGRES_URL: *database-url
       WELDALL_DEPLOYMENT_MODE: production
       WELDALL_ISSUER: *weldall-origin
@@ -145,6 +166,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      <<: *no-secrets
       WELDALL_ISSUER: *weldall-origin
       LLM_ORIGIN: *llm-origin
       LLM_SIGNING_PRIVATE_JWK: ${LLM_SIGNING_PRIVATE_JWK:?Required}
@@ -206,6 +228,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      <<: *no-secrets
       POSTGRES_URL: *database-url
       REDIS_URL: redis://:${REDIS_PASSWORD:?Required}@redis:6379/0
       POSTHOG_API_KEY: ${POSTHOG_API_KEY:-}
@@ -226,6 +249,7 @@ services:
       llm:
         condition: service_healthy
     environment:
+      <<: *no-secrets
       POSTGRES_URL: *database-url
       WELDALL_ISSUER: *weldall-origin
       LLM_ORIGIN: *llm-origin

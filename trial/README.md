@@ -117,6 +117,9 @@ Without `POSTHOG_API_KEY` the reporter idles and sends nothing. With the key but
 ## Variables
 
 Build-time: none. All variables are runtime variables.
+Coolify hands every variable to every container (its `.env` as `env_file`); `x-no-secrets` in
+`compose.yaml` overrides each secret a service does not use with a placeholder. A new secret goes
+into that list too.
 
 | Variable | Secret | Source | Meaning |
 |---|---|---|---|
