@@ -81,7 +81,7 @@ try {
   assert.equal(await db.scope.count(), 9);
   assert.equal(await db.groupProvider.count(), 1);
   assert.equal((await db.groupProvider.findFirstOrThrow()).baseUrl, env.MAIL_ORIGIN, "the mail service hosts the directory");
-  assert.equal(await db.groupScopeAssignment.count(), 3);
+  assert.equal(await db.groupScopeAssignment.count(), 2);
   assert.equal(await db.resourceRequestPrefix.count(), 7);
   assert.equal(await db.resourceScope.count(), 7);
   const grantsOf = async (groupId) => (await db.groupScopeGrant.findMany({
@@ -91,7 +91,6 @@ try {
   assert.deepEqual(await grantsOf("demo-readers"), [...DEMO_SCOPES].sort());
   assert.equal(DEMO_SCOPES.includes("praxis:read"), false, "the public group never reads the practice");
   assert.deepEqual(await grantsOf("praxis-demo"), ["praxis:read"]);
-  assert.deepEqual(await grantsOf("model-demo"), ["llm-proxy:key"]);
   const llm = await db.downstreamResource.findUniqueOrThrow({ where: { key: "llm" } });
   assert.equal(llm.resourceIdentifier, `${env.LLM_ORIGIN}/launcher/v1/weldall`);
   assert.equal(llm.downstreamClientId, "weldall-cli-at-llm");

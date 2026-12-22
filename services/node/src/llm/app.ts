@@ -6,7 +6,7 @@ import { z } from "zod";
 import { readConfig, required } from "../shared/config.js";
 import { canonicalFetch, type Env } from "../shared/service.js";
 import { type Directory, readDirectory, registerDirectory } from "./directory.js";
-import { CONCURRENT, chargeTokens, concurrency, countKey, countReport, countRequest, KEYS_PER_HOUR, type Limit, PER_MINUTE, REPORTS_PER_DAY, type RedisLike } from "./limits.js";
+import { CONCURRENT, chargeTokens, concurrency, countKey, countReport, countRequest, KEYS_PER_HOUR, type Limit, PER_MINUTE, type RedisLike } from "./limits.js";
 
 export const MODEL = "weldall-demo";
 const WHISPER = "whisper-large-v3-turbo";
@@ -387,7 +387,7 @@ export function createApp(
   });
 
   // Reports of answers from the mobile app, beside the key route and protected like it: only people who may
-  // fetch a key (the model-demo group) may report. GET tells the app the route is there.
+  // fetch a key may report. GET tells the app the route is there.
   const report = config.report;
   if (report) {
     const telegramUrl = options.telegramUrl ?? "https://api.telegram.org";
@@ -409,7 +409,7 @@ export function createApp(
       try {
         if (await countReport(redis, auth.subject, now())) {
           log({ event: "report", acct, status: 429 });
-          return refuse(429, `Höchstens ${REPORTS_PER_DAY} Meldungen am Tag.`, "rate_limit_error", "rate_limit_exceeded");
+          return refuse(429, "Das Tageslimit für Meldungen ist erreicht.", "rate_limit_error", "rate_limit_exceeded");
         }
       } catch {
         return unavailable();

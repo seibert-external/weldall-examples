@@ -156,6 +156,7 @@ test("bootstrap credential format matches upstream AES-GCM envelope; group never
     "tickets:read",
     "wiki:read",
     "mail:read",
+    "llm-proxy:key",
   ]);
   assert.equal(DEMO_SCOPES.some((scope) => /administer|iac|statistics/.test(scope)), false);
   const key = Buffer.alloc(32, 3);
@@ -201,7 +202,7 @@ test("Dex pins its image by digest, reads secrets from env and keeps hashes out 
   assert.equal(/^DEX_CLIENT_SECRET=./m.test(env), false);
 });
 
-test("the model relay is a resource with its own scope, held only by model-demo", () => {
+test("the model relay is a resource with its own scope, held by every demo reader", () => {
   const origins = {
     WELDALL_ISSUER: "https://weldall.example.com",
     CONTRACTS_ORIGIN: "https://contracts.example.com",
@@ -221,10 +222,9 @@ test("the model relay is a resource with its own scope, held only by model-demo"
   assert.equal(mail.resourceIdentifier, "https://mail.example.com/api");
   assert.equal(mail.scope, "mail:read");
   assert.equal(mail.skillDiscovery, true);
-  assert.deepEqual(DEMO_GROUPS.find((x) => x.id === "model-demo").scopes, ["llm-proxy:key"]);
   assert.deepEqual(
     DEMO_GROUPS.filter((x) => x.scopes.includes("llm-proxy:key")).map((x) => x.id),
-    ["model-demo"],
+    ["demo-readers"],
   );
 });
 

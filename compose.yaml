@@ -198,6 +198,8 @@ services:
       LLM_UPSTREAM_MODEL: ${LLM_UPSTREAM_MODEL:-deepseek-v4-flash}
       LLM_LIMIT_ACCOUNT: ${LLM_LIMIT_ACCOUNT:-1000}
       LLM_LIMIT_DEMO: ${LLM_LIMIT_DEMO:-3000}
+      # Anyone may sign up, so one account's tokens per UTC day are capped too.
+      LLM_TOKEN_LIMIT_ACCOUNT_DAY: ${LLM_TOKEN_LIMIT_ACCOUNT_DAY:-5000000}
       # Upper bound for max_tokens of one answer; empty means 32768.
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-}
       # Reports from the mobile app go to this Telegram chat; without both there is no report route.
@@ -246,8 +248,6 @@ services:
       DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
       # Comma-separated emails that also get the praxis-demo group; empty: nobody.
       PRAXIS_DEMO_MEMBERS: ${PRAXIS_DEMO_MEMBERS:-}
-      # Comma-separated emails that also get the model-demo group; empty: nobody.
-      MODEL_DEMO_MEMBERS: ${MODEL_DEMO_MEMBERS:-}
       REDIS_URL: *redis-url
     expose: ["8000"]
     healthcheck:
