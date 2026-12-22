@@ -9,6 +9,8 @@ export interface RedisLike {
 export const PER_MINUTE = 60;
 export const CONCURRENT = 2;
 export const REPORTS_PER_DAY = 20;
+/** Of all accounts together: every report is a message to the operator. */
+export const ALL_REPORTS_PER_DAY = 100;
 export const KEYS_PER_HOUR = 20;
 /** Tokens used over the instance's lifetime, against LLM_TOKEN_BUDGET. */
 export const TOKENS = "llm:tokens";
@@ -77,9 +79,10 @@ export function concurrency() {
   };
 }
 
-/** Counts one report of an account; true when it is over the day's limit. Throws when Redis fails. */
+/** Counts one report; true when it is over the day's limit of the account or of all. Throws when Redis fails. */
 export async function countReport(redis: RedisLike, subject: string, now: Date): Promise<boolean> {
-  return (await count(redis, `llm:report:${now.toISOString().slice(0, 10)}:${subject}`, DAY_TTL)) > REPORTS_PER_DAY;
+  const key = `llm:report:${now.toISOString().slice(0, 10)}`;
+  return (await count(redis, `${key}:${subject}`, DAY_TTL)) > REPORTS_PER_DAY || (await count(redis, key, DAY_TTL)) > ALL_REPORTS_PER_DAY;
 }
 
 /** Counts one key issued to an account; true when it is over the hour's limit. Throws when Redis fails. */

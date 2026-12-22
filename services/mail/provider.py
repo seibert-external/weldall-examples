@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 GROUP = {
     "ou": "demo-readers",
     "cn": "Public demo readers",
-    "description": "Read the fictional records of the demo company",
+    "description": "Read the fictional records of the demo company and use the model relay",
 }
 PRAXIS_GROUP = {
     "ou": "praxis-demo",
