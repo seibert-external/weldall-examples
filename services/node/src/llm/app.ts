@@ -387,7 +387,7 @@ export function createApp(
   });
 
   // Reports of answers from the mobile app, beside the key route and protected like it: only people who may
-  // fetch a key (the model-demo group) may report. GET tells the app the route is there.
+  // fetch a key may report. GET tells the app the route is there.
   const report = config.report;
   if (report) {
     const telegramUrl = options.telegramUrl ?? "https://api.telegram.org";

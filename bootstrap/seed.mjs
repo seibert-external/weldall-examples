@@ -2,9 +2,9 @@ import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto
 import { readdirSync, readFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 
-// The public group reads every company demo system, not the dental practice;
-// never administration or IaC.
-export const DEMO_SCOPES = ["weldall:login", "contracts:read", "crm:read", "tickets:read", "wiki:read", "mail:read"];
+// The public group reads every company demo system and may use the model relay, whose daily limits
+// bound the cost. Not the dental practice; never administration or IaC.
+export const DEMO_SCOPES = ["weldall:login", "contracts:read", "crm:read", "tickets:read", "wiki:read", "mail:read", "llm-proxy:key"];
 export const DEMO_SERVICES = [
   { key: "contracts", name: "Vertragsregister", env: "CONTRACTS_ORIGIN" },
   { key: "crm", name: "CRM", env: "CRM_ORIGIN" },
@@ -14,8 +14,7 @@ export const DEMO_SERVICES = [
   { key: "mail", name: "Postfach", env: "MAIL_ORIGIN", groupProvider: true },
   // Customer demos only: readable by the praxis-demo group, not by demo-readers.
   { key: "praxis", name: "Praxisverwaltung", env: "PRAXIS_ORIGIN" },
-  // The mobile app's model relay: only the key route, no skills. Readable by the
-  // model-demo group, never by demo-readers.
+  // The mobile app's model relay: only the key route, no skills.
   {
     key: "llm",
     name: "Modell",
@@ -30,7 +29,6 @@ export const DEMO_SERVICES = [
 export const DEMO_GROUPS = [
   { id: "demo-readers", scopes: DEMO_SCOPES },
   { id: "praxis-demo", scopes: ["praxis:read"] },
-  { id: "model-demo", scopes: ["llm-proxy:key"] },
 ];
 const actor = "weldall-demo-bootstrap";
 

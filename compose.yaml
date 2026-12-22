@@ -246,8 +246,6 @@ services:
       DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
       # Comma-separated emails that also get the praxis-demo group; empty: nobody.
       PRAXIS_DEMO_MEMBERS: ${PRAXIS_DEMO_MEMBERS:-}
-      # Comma-separated emails that also get the model-demo group; empty: nobody.
-      MODEL_DEMO_MEMBERS: ${MODEL_DEMO_MEMBERS:-}
       REDIS_URL: *redis-url
     expose: ["8000"]
     healthcheck:
