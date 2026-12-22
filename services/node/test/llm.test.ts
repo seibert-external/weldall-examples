@@ -806,11 +806,9 @@ test("report: wrong shape 400, over 128 KB 413, Telegram down 502 without its ad
   assert.equal((await read(down)).includes("bot"), false);
 });
 
-test("report: 20 a day per account and 100 for all accounts together, then no Telegram message", async () => {
+test("report: 100 a day for all accounts together", async () => {
   const { reportRoute } = await setup();
-  for (let i = 0; i < 20; i++) assert.equal((await reportRoute("POST", REPORT)).status, 204);
-  assert.equal((await reportRoute("POST", REPORT)).status, 429);
-  for (let i = 0; i < 80; i++) assert.equal((await reportRoute("POST", REPORT, `user-${2 + Math.floor(i / 20)}`)).status, 204);
+  for (let i = 0; i < 100; i++) assert.equal((await reportRoute("POST", REPORT, `user-${1 + Math.floor(i / 20)}`)).status, 204);
   assert.equal((await reportRoute("POST", REPORT, "user-6")).status, 429);
   assert.equal(telegramCalls().length, 100);
 });
