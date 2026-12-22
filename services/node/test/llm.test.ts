@@ -106,7 +106,7 @@ function fakeRedis() {
   };
 }
 
-async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number; report?: boolean; tokenBudget?: number; tokenAccount?: number } = {}) {
+async function setup(overrides: { upstreamUrl?: string; upstreamModel?: string; idleTimeoutMs?: number; report?: boolean; tokenBudget?: number; tokenAccount?: number } = {}) {
   handler = ok;
   telegram = telegramOk;
   seen = [];
@@ -120,7 +120,7 @@ async function setup(overrides: { upstreamUrl?: string; idleTimeoutMs?: number; 
       signingKey: { kid: "test", ...signing },
       upstreamUrl: overrides.upstreamUrl ?? upstreamUrl,
       upstreamKey: UPSTREAM_KEY,
-      upstreamModel: "deepseek-v4-flash",
+      upstreamModel: overrides.upstreamModel ?? "deepseek-v4-flash",
       limitAccount: 1000,
       limitDemo: 3000,
       maxTokens: 32768,
@@ -725,6 +725,15 @@ test("health: Redis only; upstream health separate; unknown paths 404", async ()
   const response = await down.app.fetch(new Request("http://internal/health/upstream"));
   assert.equal(response.status, 503);
   assert.equal((await read(response)).includes("127.0.0.1"), false);
+});
+
+test("upstream health: model_missing when the upstream no longer lists the configured model", async () => {
+  const { app } = await setup({ upstreamModel: "deepseek-v3-gone" });
+  const response = await app.fetch(new Request("http://internal/health/upstream"));
+  assert.equal(response.status, 503);
+  assert.deepEqual(JSON.parse(await read(response)), { status: "model_missing" });
+  const down = await setup({ upstreamUrl: "http://127.0.0.1:1/v1", upstreamModel: "deepseek-v3-gone" });
+  assert.deepEqual(JSON.parse(await read(await down.app.fetch(new Request("http://internal/health/upstream")))), { status: "unavailable" });
 });
 
 const REPORT = {
