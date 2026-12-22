@@ -510,13 +510,15 @@ export function createApp(
       return c.json({ status: "unavailable" }, 503);
     }
   });
+  // model_missing: the upstream answers but no longer offers LLM_UPSTREAM_MODEL, so every chat fails.
   app.get("/health/upstream", async (c) => {
+    let ids: unknown[];
     try {
-      await upstreamModels();
-      return c.json({ status: "ok" });
+      ids = await upstreamModels();
     } catch {
       return c.json({ status: "unavailable" }, 503);
     }
+    return ids.includes(config.upstreamModel) ? c.json({ status: "ok" }) : c.json({ status: "model_missing" }, 503);
   });
 
   if (config.directory) registerDirectory(app, config.directory);
