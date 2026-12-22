@@ -174,7 +174,7 @@ services:
       LLM_SIGNING_KID: ${LLM_SIGNING_KID:?Required}
       LLM_UPSTREAM_URL: ${LLM_UPSTREAM_URL:-https://api.seibert.ai/v1}
       LLM_UPSTREAM_KEY: ${LLM_UPSTREAM_KEY:?Required}
-      LLM_UPSTREAM_MODEL: ${LLM_UPSTREAM_MODEL:-deepseek-v4-flash}
+      LLM_UPSTREAM_MODEL: ${LLM_UPSTREAM_MODEL:-deepseek-v41-flash}
       LLM_LIMIT_ACCOUNT: ${LLM_LIMIT_ACCOUNT:-1000}
       LLM_LIMIT_DEMO: ${LLM_LIMIT_DEMO:-3000}
       # Below the instance's SeibertGPT quota, so the relay refuses before SeibertGPT does.

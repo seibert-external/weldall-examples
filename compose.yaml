@@ -195,7 +195,7 @@ services:
       LLM_SIGNING_KID: ${LLM_SIGNING_KID:?Required}
       LLM_UPSTREAM_URL: ${LLM_UPSTREAM_URL:-}
       LLM_UPSTREAM_KEY: ${LLM_UPSTREAM_KEY:-}
-      LLM_UPSTREAM_MODEL: ${LLM_UPSTREAM_MODEL:-deepseek-v4-flash}
+      LLM_UPSTREAM_MODEL: ${LLM_UPSTREAM_MODEL:-deepseek-v41-flash}
       LLM_LIMIT_ACCOUNT: ${LLM_LIMIT_ACCOUNT:-1000}
       LLM_LIMIT_DEMO: ${LLM_LIMIT_DEMO:-3000}
       # Anyone may sign up, so one account's tokens per UTC day are capped too.
