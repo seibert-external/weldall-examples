@@ -137,7 +137,7 @@ into that list too.
 | `WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS` | no | provisioning | Company domain(s), comma-separated: who may sign in, use models and connect the Google and Atlassian connectors |
 | `LLM_UPSTREAM_KEY` | yes | provisioning | SeibertGPT key of this instance |
 | `LLM_UPSTREAM_URL` | no | default `https://api.seibert.ai/v1` | OpenAI-compatible upstream |
-| `LLM_UPSTREAM_MODEL` | no | default `deepseek-v4-flash` | Upstream model alias |
+| `LLM_UPSTREAM_MODEL` | no | default `deepseek-v41-flash` | Upstream model alias |
 | `LLM_LIMIT_ACCOUNT` | no | default `1000` | Requests per person per UTC day |
 | `LLM_LIMIT_DEMO` | no | default `3000` | Requests per instance per UTC day |
 | `LLM_TOKEN_BUDGET` | no | default `8000000` | Tokens the instance may use over its lifetime; keep it below the SeibertGPT quota of `LLM_UPSTREAM_KEY` |
