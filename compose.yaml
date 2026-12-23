@@ -1,7 +1,7 @@
 # Docker Compose 2.17+ / BuildKit: additional_contexts is used by bootstrap.
-# Pinned to Weldall 0.30.0 (tag @weldall/weldall@0.30.0).
-# The server applies schema migrations through 0034_connector_personal_data_report on start.
-x-weldall-source: &weldall-source https://github.com/seibert-external/weldall.git#23117fa5f6d8b4a88a2f86fd77a17b02e32d5988
+# Pinned to Weldall 0.33.1 (tag @weldall/weldall@0.33.1).
+# The server applies schema migrations through 0035_audit_sign_ins on start.
+x-weldall-source: &weldall-source https://github.com/seibert-external/weldall.git#b76cede2508169a00d32ad08eed5bf1c0f7bfeb7
 x-database-url: &database-url postgresql://weldall:${POSTGRES_PASSWORD:?Run npm run generate-env}@postgres:5432/weldall
 x-redis-url: &redis-url redis://:${REDIS_PASSWORD:?Run npm run generate-env}@redis:6379/0
 
