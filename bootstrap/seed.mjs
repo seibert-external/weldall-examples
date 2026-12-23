@@ -96,6 +96,21 @@ export function demoServices(env) {
   return DEMO_SERVICES.map((service) => resolveService(service, env));
 }
 
+/** Weldall Artifacts in a trial. All four scopes: clients hide its tools when one a tool declares is missing. */
+export function artifactsService(env) {
+  const service = resolveService({ key: "artifacts", name: "Artefakte", env: "ARTIFACTS_ORIGIN", path: "/api/agent" }, env);
+  return {
+    ...service,
+    scopes: [
+      { key: "artifacts:read", description: "Read artifacts" },
+      { key: "artifacts:write", description: "Create and change artifacts" },
+      { key: "artifacts:link", description: "Open a link for everyone" },
+      { key: "artifacts:publish", description: "Share with groups of the company" },
+    ],
+    prefixes: [service.resourceIdentifier, `${service.origin}/api/mcp`],
+  };
+}
+
 const relayService = (env) => resolveService(DEMO_SERVICES.find((service) => service.key === "llm"), env);
 
 // The desktop app's provider `weldall` takes its key route and models from the default client
@@ -154,22 +169,19 @@ async function lockConfiguration(tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(49350617)`;
 }
 
-/** One resource with its single scope and request prefix. */
+/** One resource with its scopes and request prefixes: usually one of each, artifacts has more. */
 async function seedResource(tx, service) {
-  assertOwned(
-    await tx.scope.findUnique({ where: { key: service.scope } }),
-    service.scope,
-  );
-  const scope = await tx.scope.upsert({
-    where: { key: service.scope },
-    create: {
-      key: service.scope,
-      description: service.scopeDescription,
-      createdBy: actor,
-      updatedBy: actor,
-    },
-    update: {},
-  });
+  const scopeIds = [];
+  for (const { key, description } of service.scopes ?? [{ key: service.scope, description: service.scopeDescription }]) {
+    assertOwned(await tx.scope.findUnique({ where: { key } }), key);
+    const scope = await tx.scope.upsert({
+      where: { key },
+      create: { key, description, createdBy: actor, updatedBy: actor },
+      update: {},
+    });
+    scopeIds.push(scope.id);
+  }
+  const prefixes = service.prefixes ?? [service.resourceIdentifier];
   const current = await tx.downstreamResource.findUnique({
     where: { key: service.key },
     include: { scopes: true, requestPrefixes: true },
@@ -190,10 +202,10 @@ async function seedResource(tx, service) {
     (Object.entries(desired).some(
       ([key, value]) => current[key] !== value,
     ) ||
-      current.scopes.length !== 1 ||
-      current.scopes[0]?.scopeId !== scope.id ||
-      current.requestPrefixes.length !== 1 ||
-      current.requestPrefixes[0]?.urlPrefix !== service.resourceIdentifier);
+      current.scopes.length !== scopeIds.length ||
+      current.scopes.some(({ scopeId }) => !scopeIds.includes(scopeId)) ||
+      current.requestPrefixes.length !== prefixes.length ||
+      current.requestPrefixes.some(({ urlPrefix }) => !prefixes.includes(urlPrefix)));
   const resource = await tx.downstreamResource.upsert({
     where: { key: service.key },
     create: {
@@ -207,43 +219,42 @@ async function seedResource(tx, service) {
       : {},
   });
   await tx.resourceScope.deleteMany({
-    where: { resourceId: resource.id, scopeId: { not: scope.id } },
+    where: { resourceId: resource.id, scopeId: { notIn: scopeIds } },
   });
-  await tx.resourceScope.upsert({
-    where: {
-      resourceId_scopeId: { resourceId: resource.id, scopeId: scope.id },
-    },
-    create: { resourceId: resource.id, scopeId: scope.id },
-    update: {},
-  });
+  for (const scopeId of scopeIds)
+    await tx.resourceScope.upsert({
+      where: { resourceId_scopeId: { resourceId: resource.id, scopeId } },
+      create: { resourceId: resource.id, scopeId },
+      update: {},
+    });
   await tx.resourceRequestPrefix.deleteMany({
     where: {
       resourceId: resource.id,
-      urlPrefix: { not: service.resourceIdentifier },
+      urlPrefix: { notIn: prefixes },
     },
   });
   const foreignPrefixes = await tx.resourceRequestPrefix.findMany({
     where: { resourceId: { not: resource.id } },
   });
-  // Our prefix overlaps /, itself and every descendant of it.
+  // Each of our prefixes overlaps /, itself and every descendant of it.
   // Compare path segments, not string startsWith (which matches /api2).
   const overlaps = foreignPrefixes.some(({ urlPrefix }) => {
     const url = new URL(urlPrefix);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     return url.origin === service.origin &&
-      (path === "/" || path === service.path || path.startsWith(`${service.path}/`));
+      prefixes.some((prefix) => {
+        const own = new URL(prefix).pathname;
+        return path === "/" || path === own || path.startsWith(`${own}/`);
+      });
   });
   if (overlaps)
     throw new Error("Request prefix overlaps another resource");
-  await tx.resourceRequestPrefix.upsert({
-    where: { urlPrefix: service.resourceIdentifier },
-    create: {
-      resourceId: resource.id,
-      urlPrefix: service.resourceIdentifier,
-      createdBy: actor,
-    },
-    update: {},
-  });
+  for (const urlPrefix of prefixes)
+    await tx.resourceRequestPrefix.upsert({
+      where: { urlPrefix },
+      create: { resourceId: resource.id, urlPrefix, createdBy: actor },
+      update: {},
+    });
   // refreshDueCatalogs only sweeps existing rows, including on first deploy.
   if (service.skillDiscovery)
     await tx.discoveredSkillCatalog.upsert({
@@ -283,25 +294,27 @@ async function upsertProvider(tx, { id, key, name, baseUrl, credential }) {
 }
 
 // Trial instances: the relay's directory puts every address of the company's domains in this group.
-export const TRIAL_GROUP = { id: "company", scopes: ["weldall:login", "llm-proxy:key"] };
+export const TRIAL_GROUP = { id: "company", scopes: ["weldall:login", "llm-proxy:key", "artifacts:read", "artifacts:write"] };
 
 /**
- * Trial instances: no demo company. Registers the model relay on every run and, once, the defaults:
- * the relay as group directory, its group `company` with login and model access, and the client
- * policy. Weldall signs in only verified addresses of WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS;
+ * Trial instances: no demo company. Registers the model relay and artifacts on every run and, once,
+ * the defaults: the relay as group directory, its group `company` with login, model access and
+ * artifacts, and the client policy. Weldall signs in only verified addresses of WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS;
  * the directory serves the same domains. Connectors from TRIAL_CONNECTORS on every run, each once.
  * The connector skills belong to the once-only defaults, so a skill the admin deleted stays deleted.
  */
 export async function seedTrial(db, env) {
   const relay = relayService(env);
-  if (origin(env.WELDALL_ISSUER) === relay.origin)
-    throw new Error("Weldall and the model relay require distinct public origins");
+  const artifacts = artifactsService(env);
+  if (new Set([origin(env.WELDALL_ISSUER), relay.origin, artifacts.origin]).size !== 3)
+    throw new Error("Weldall, the model relay and artifacts require distinct public origins");
   const providerId = "weldall-trial-company";
   const credential = encryptProviderToken(providerId, env.DEMO_GROUP_PROVIDER_TOKEN, env.WELDALL_CREDENTIAL_ENCRYPTION_KEY);
   const connectors = parseTrialConnectors(env.TRIAL_CONNECTORS, env.WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS);
   return db.$transaction(async (tx) => {
     await lockConfiguration(tx);
     await seedResource(tx, relay);
+    await seedResource(tx, artifacts);
     await seedConnectors(tx, connectors, env.WELDALL_CREDENTIAL_ENCRYPTION_KEY);
     // Defaults are written once, together: Weldall creates the row on its first start with no
     // policy. A policy, directory or group the admin changed since (admin UI, IaC) stays.
@@ -317,6 +330,24 @@ export async function seedTrial(db, env) {
       data: { policy: trialClientPolicy(env), version: { increment: 1 }, updatedBy: actor },
     });
   });
+}
+
+/**
+ * Has Weldall fetch the artifacts skills now. It fetches due catalogs after a request, so without this the
+ * first question of a trial would find none. Not fatal: later requests fetch them as well.
+ */
+export async function fetchArtifactsSkills(db, { url = "http://weldall:3000", tries = 20, waitMs = 3000 } = {}) {
+  const where = { resource: { key: "artifacts" } };
+  for (let i = 0; i < tries; i++) {
+    // The route answers 404; Weldall sweeps the due catalogs after every request to it.
+    await fetch(`${url}/api/trpc/sweep`, { signal: AbortSignal.timeout(5000) }).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    const catalog = await db.discoveredSkillCatalog.findFirst({ where });
+    if (catalog?.lastSuccessfulRefreshAt) return true;
+    // A failure waits before the next try; the proxy may route the new host a moment later.
+    await db.discoveredSkillCatalog.updateMany({ where, data: { nextRefreshAt: new Date(0) } });
+  }
+  return false;
 }
 
 // Grants exactly `scopeIds` to one directory group, never administration or IaC.

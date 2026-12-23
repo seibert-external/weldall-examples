@@ -11,13 +11,15 @@ export function generateSecrets() {
     "BETTER_AUTH_SECRET",
     "DEMO_GROUP_PROVIDER_TOKEN",
     "DEX_CLIENT_SECRET",
+    "ARTIFACTS_DB_PASSWORD",
+    "ARTIFACTS_VIEW_TOKEN_SECRET",
   ])
     values[name] = randomBytes(32).toString("hex");
   values.WELDALL_CREDENTIAL_ENCRYPTION_KEY = randomBytes(32).toString("base64");
   values.WELDALL_CONNECTOR_KEK = randomBytes(32).toString("base64");
   // Upstream requires base64url from at least 32 random bytes (43-128 characters).
   values.WELDALL_SETUP_TOKEN = randomBytes(32).toString("base64url");
-  for (const service of ["WELDALL", "CONTRACTS", "CRM", "TICKETS", "WIKI", "MAIL", "PRAXIS", "LLM"]) {
+  for (const service of ["WELDALL", "CONTRACTS", "CRM", "TICKETS", "WIKI", "MAIL", "PRAXIS", "LLM", "ARTIFACTS"]) {
     const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     values[`${service}_SIGNING_KID`] = `${service.toLowerCase()}-demo-1`;
     values[`${service}_SIGNING_PRIVATE_JWK`] = JSON.stringify(

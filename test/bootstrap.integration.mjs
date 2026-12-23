@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
-import { seedDemo, seedSkills, seedTrial, trialSkills, DEMO_SCOPES } from "../bootstrap/seed.mjs";
+import { fetchArtifactsSkills, seedDemo, seedSkills, seedTrial, trialSkills, DEMO_SCOPES } from "../bootstrap/seed.mjs";
 
 const db = new PrismaClient();
 const env = {
@@ -162,6 +162,7 @@ try {
   const trialEnv = {
     WELDALL_ISSUER: env.WELDALL_ISSUER,
     LLM_ORIGIN: env.LLM_ORIGIN,
+    ARTIFACTS_ORIGIN: "https://artifacts.weldall.example.com",
     DEMO_GROUP_PROVIDER_TOKEN: randomBytes(32).toString("hex"),
     WELDALL_CREDENTIAL_ENCRYPTION_KEY: env.WELDALL_CREDENTIAL_ENCRYPTION_KEY,
   };
@@ -179,7 +180,21 @@ try {
   const directory = await db.groupProvider.findUniqueOrThrow({ where: { key: "company" } });
   assert.equal(directory.baseUrl, env.LLM_ORIGIN, "the relay serves the directory");
   assert.equal(directory.enabled, true);
-  assert.deepEqual(await grantsOf("company"), ["llm-proxy:key", "weldall:login"]);
+  assert.deepEqual(await grantsOf("company"), ["artifacts:read", "artifacts:write", "llm-proxy:key", "weldall:login"]);
+  const artifacts = () => db.downstreamResource.findUniqueOrThrow({
+    where: { key: "artifacts" },
+    include: { scopes: { include: { scope: true } }, requestPrefixes: true, discoveredCatalog: true },
+  });
+  const registered = await artifacts();
+  assert.deepEqual(registered.scopes.map((x) => x.scope.key).sort(), ["artifacts:link", "artifacts:publish", "artifacts:read", "artifacts:write"]);
+  assert.deepEqual(registered.requestPrefixes.map((x) => x.urlPrefix).sort(), ["https://artifacts.weldall.example.com/api/agent", "https://artifacts.weldall.example.com/api/mcp"]);
+  // The skills count as fetched only once Weldall stored them; a failed fetch is due again at once.
+  await db.discoveredSkillCatalog.updateMany({ where: { resourceId: registered.id }, data: { nextRefreshAt: new Date("2999-01-01") } });
+  const quick = { url: "http://127.0.0.1:1", tries: 1, waitMs: 1 };
+  assert.equal(await fetchArtifactsSkills(db, quick), false);
+  assert.equal((await artifacts()).discoveredCatalog.nextRefreshAt.getTime(), 0);
+  await db.discoveredSkillCatalog.updateMany({ where: { resourceId: registered.id }, data: { lastSuccessfulRefreshAt: new Date() } });
+  assert.equal(await fetchArtifactsSkills(db, quick), true);
   assert.equal(await db.emailScopeGrant.count({ where: { assignmentId: owner.id } }), 2, "no email grants touched");
   // Connector skills come with the defaults; the Atlassian one only while its connector exists.
   const skillSlugs = async () => (await db.skill.findMany({ where: { createdBy: "weldall-demo-bootstrap" }, orderBy: { slug: "asc" } })).map((x) => x.slug);
@@ -194,6 +209,7 @@ try {
   const adminPolicy = { version: 1, shell: false };
   await db.cliSettings.update({ where: { id: "default" }, data: { policy: adminPolicy } });
   await seedTrial(db, trialEnv);
+  assert.equal((await artifacts()).version, registered.version, "a redeploy changes nothing");
   assert.deepEqual((await db.cliSettings.findUniqueOrThrow({ where: { id: "default" } })).policy, adminPolicy);
   assert.deepEqual(await skillSlugs(), ["microsoft-365.read", "microsoft-365.write"]);
   assert.equal((await db.groupProvider.findUniqueOrThrow({ where: { id: directory.id } })).enabled, false);

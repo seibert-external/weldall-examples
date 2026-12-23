@@ -1,8 +1,8 @@
 # Trial instance
 
 `trial/compose.yaml` runs one Weldall trial for one company: the Weldall server with the company's
-own login, the model relay `llm`, PostgreSQL, Redis, the bootstrap job and the optional event
-reporter `reporter`. There is no demo company; the tester connects the company's own systems in
+own login, the model relay `llm`, Weldall Artifacts, PostgreSQL, Redis, the bootstrap job and the
+optional event reporter `reporter`. There is no demo company; the tester connects the company's own systems in
 Weldall (for example Atlassian through MCP). The public demo shows the demo company. The trial differs from the demo in `../compose.yaml`:
 
 - Nothing is built on deploy. Weldall comes from `seibertgroup/weldall`, the relay and the bootstrap
@@ -16,8 +16,14 @@ Weldall (for example Atlassian through MCP). The public demo shows the demo comp
   company signs in and uses models without being added. Weldall has no per-person exclusion: to
   stop one person, the admin removes the `company` assignment (or disables the directory) and
   grants the others by email.
+- `artifacts` is Weldall Artifacts with a database of its own (`artifacts-db`): people of the company
+  build pages, boards and presentations with their agent. They sign in with the same login client
+  and share by inviting colleagues by email. Links for everyone are off, so a trial cannot be used
+  to publish pages; so are sharing with the whole company, which needs a machine client, and camera
+  and microphone in pages.
 - The relay forwards to SeibertGPT's OpenAI-compatible API with one SeibertGPT key per instance.
-- `bootstrap` registers the relay as the resource `llm` (scope `llm-proxy:key`) on every deploy.
+- `bootstrap` registers the relay as the resource `llm` (scope `llm-proxy:key`) and artifacts as
+  `artifacts` on every deploy, and has Weldall fetch the artifacts skills.
   Once, together, it registers the directory with the group `company` and writes the default
   client policy: model provider `weldall` with the model `weldall-demo`, key route
   `https://<p>-llm.<d>/launcher/v1/weldall/key` on host `<p>-llm.<d>`. The desktop app sends chats
@@ -30,7 +36,7 @@ issuer through OIDC discovery first; an issuer it cannot discover stops the star
 
 ## Deploy
 
-1. `node trial/generate-env.mjs` prints the 13 per-instance secrets as env lines.
+1. `node trial/generate-env.mjs` prints the 18 per-instance secrets as env lines.
    Write them only into the instance's runtime environment. Generate once per instance; the keys
    and passwords must stay unchanged for the instance's lifetime.
 2. Set the variables below. Coolify: build pack *Docker Compose*, compose location
@@ -44,6 +50,7 @@ issuer through OIDC discovery first; an issuer it cannot discover stops the star
    |---|---|---|
    | `weldall` | 3000 | `https://<p>.<d>` |
    | `llm` | 3006 | `https://<p>-llm.<d>` |
+   | `artifacts` | 8790 | `https://<p>-artifacts.<d>` and `https://<p>-pages.<d>` |
 
    Where TLS ends decides the scheme of the Coolify domains; Coolify always needs the port:
 
@@ -55,7 +62,7 @@ issuer through OIDC discovery first; an issuer it cannot discover stops the star
      `http` to `https`. `TRIAL_TRAEFIK_TLS=true`, `TRIAL_EDGE_HOPS=0`.
 
 4. Register `https://<p>.<d>/api/auth/callback/00000000-0000-4000-8000-000000000001` (or a
-   wildcard covering it) with the OIDC client. The admin signs in at `https://<p>.<d>`.
+   wildcard covering it) and `https://<p>-artifacts.<d>/auth/callback` with the OIDC client. The admin signs in at `https://<p>.<d>`.
 
 ## Isolation and limits
 
@@ -65,11 +72,12 @@ Instances of different companies share one Coolify worker and its Traefik.
   proxy to it; the shared `coolify` network is added only with *Connect to predefined network*,
   which stays off. No service publishes a host port (`ports:`).
 - **Resources.** Every container has `mem_limit`, `cpus` and `pids_limit`. Idle, an instance uses
-  about 250 MiB. Redis keeps at most 128 MB (`noeviction`: keys and replay proofs are never
+  about 550 MiB. Redis keeps at most 128 MB (`noeviction`: keys and replay proofs are never
   dropped); the relay caps keys per person and hour, so a full Redis means abuse, and the relay
   then refuses with 503. Docker cannot cap a volume's size: the PostgreSQL and Redis volumes
   share the worker's disk, so the worker needs a disk alarm, and a full instance is deleted.
-- **Edge.** Traefik labels on `weldall` and `llm` add routers above the ones Coolify generates
+- **Edge.** `artifacts` sends its own security headers and limits requests itself, and its page host must
+  allow framing by the main host, so it uses Coolify's routers as they are. Traefik labels on `weldall` and `llm` add routers above the ones Coolify generates
   (priority 1000 and more), so every answer goes through them:
   - Security headers: HSTS (one year), `nosniff` and `X-Frame-Options: DENY`, so neighbouring
     instances cannot frame Weldall's pages; the relay also sends `Referrer-Policy: no-referrer`.
@@ -149,14 +157,16 @@ into that list too.
 | `WELDALL_CLIENT_DOWNLOAD_URL` | no | provisioning, optional | HTTPS link to the Weldall app download, shown on `/start` (Weldall releases with `/start`); empty: "Your admin provides the Weldall app." |
 | `WELDALL_CLIENT_DOWNLOADS` | no | provisioning, optional | JSON array of `{os, arch?, label?, url}` with `os` one of `mac`, `windows`, `linux` and an HTTPS `url`; `/start` offers the visitor's platform first. Replaces `WELDALL_CLIENT_DOWNLOAD_URL` on `/start` when set (Weldall releases with per-platform downloads). |
 | `POSTGRES_PASSWORD` | yes | `generate-env.mjs` | Database password |
+| `ARTIFACTS_DB_PASSWORD` | yes | `generate-env.mjs` | Password of the artifacts database |
+| `ARTIFACTS_VIEW_TOKEN_SECRET` | yes | `generate-env.mjs` | Signs the short-lived addresses of pages in artifacts |
 | `REDIS_PASSWORD` | yes | `generate-env.mjs` | Redis password |
 | `BETTER_AUTH_SECRET` | yes | `generate-env.mjs` | Session secret |
 | `WELDALL_SETUP_TOKEN` | yes | `generate-env.mjs` | Token for the browser `/setup` fallback |
 | `WELDALL_CREDENTIAL_ENCRYPTION_KEY` | yes | `generate-env.mjs` | Encrypts provider secrets |
 | `WELDALL_CONNECTOR_KEK` | yes | `generate-env.mjs` | Wraps connector data keys |
 | `DEMO_GROUP_PROVIDER_TOKEN` | yes | `generate-env.mjs` | Weldall's token for the group directory on `llm` |
-| `<S>_SIGNING_KID`, `<S>_SIGNING_PUBLIC_JWK` | no | `generate-env.mjs` | Signing key id and public key, `<S>` in `WELDALL LLM` |
-| `<S>_SIGNING_PRIVATE_JWK` | yes | `generate-env.mjs` | Signing private key, same two services |
+| `<S>_SIGNING_KID`, `<S>_SIGNING_PUBLIC_JWK` | no | `generate-env.mjs` | Signing key id and public key, `<S>` in `WELDALL LLM ARTIFACTS` |
+| `<S>_SIGNING_PRIVATE_JWK` | yes | `generate-env.mjs` | Signing private key, same three services |
 
 ## Connectors
 
@@ -176,6 +186,12 @@ connector secret updated in each running trial instance's admin UI; a redeploy d
 
 Each type at most once. An invalid list stops the bootstrap before it writes anything, naming the
 problem, never a value.
+
+## Artifacts image
+
+`compose.yaml` pins `<DEMO_IMAGE_REPOSITORY>/weldall-artifacts:<version>` by digest. The source repository
+seibert-external/weldall-artifacts is private; the operator builds a release for `linux/amd64` with its
+Dockerfile and pushes it to the registry. Another build has another digest: change both together.
 
 ## Local check
 
