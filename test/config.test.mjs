@@ -277,7 +277,7 @@ test("trial compose: server matches the pinned source and every variable is docu
 test("trial routers: every own router and rate limit follows the TLS and hops switches", async () => {
   const trial = await readFile(new URL("../trial/compose.yaml", import.meta.url), "utf8");
   const routers = [...trial.matchAll(/traefik\.http\.routers\.([^.]+)\.rule=/g)].map((x) => x[1]);
-  assert.equal(routers.length, 4);
+  assert.equal(routers.length, 5);
   for (const router of routers) {
     assert.ok(trial.includes(`traefik.http.routers.${router}.entrypoints=http,https\n`), router);
     assert.ok(trial.includes(`traefik.http.routers.${router}.tls=\${TRIAL_TRAEFIK_TLS:-false}\n`), router);
