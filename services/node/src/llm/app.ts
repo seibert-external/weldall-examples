@@ -282,6 +282,8 @@ export function createApp(
         signal: abort.signal,
       });
     } catch {
+      // Our own time limit: the model may have worked on it, so it counts like an answer without usage.
+      if (abort.signal.aborted && prepared.charge > 0) charge(subject, prepared.charge);
       finish(502);
       return upstreamDown();
     }
