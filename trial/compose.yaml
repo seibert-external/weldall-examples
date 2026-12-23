@@ -1,5 +1,5 @@
-# One 14-day trial instance for one company: Weldall with the company's own login and the model
-# relay, no demo company. The tester connects the company's own systems in Weldall.
+# One trial instance for one company: Weldall with the company's own login, the model relay and
+# Weldall Artifacts, no demo company. The tester connects the company's own systems in Weldall.
 # Everything comes from prebuilt images; nothing is built on deploy. The operator builds the node
 # and bootstrap images from this repository and pushes them to its own registry (DEMO_IMAGE_REPOSITORY).
 # Variables, and which are runtime-only, are listed in trial/README.md.
@@ -11,12 +11,17 @@ x-images:
   weldall: &weldall-image docker.io/seibertgroup/weldall:0.33.1@sha256:e35a3e910bbdb618fbb0ac5bb04c89e7a6c6868917a942e46e0bf4ec6b5d45ae
   node: &node-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-node:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}@${DEMO_NODE_DIGEST:?Set the sha256 digest of the node image}
   bootstrap: &bootstrap-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-bootstrap:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}@${DEMO_BOOTSTRAP_DIGEST:?Set the sha256 digest of the bootstrap image}
+  # Built from seibert-external/weldall-artifacts v0.1.0 and pushed by the operator (README, Artifacts image).
+  artifacts: &artifacts-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-artifacts:0.1.0@sha256:d4a906630e96ecc4de2e686021ba7878e5297ba74bca6233ba3ec31e2444edb9
 # Flat host names below one domain, because the edge certificate covers one level.
 x-origins:
   weldall: &weldall-origin https://${TRIAL_PREFIX:?Required}.${TRIAL_DOMAIN:?Required}
   llm: &llm-origin https://${TRIAL_PREFIX:?Required}-llm.${TRIAL_DOMAIN:?Required}
+  artifacts: &artifacts-origin https://${TRIAL_PREFIX:?Required}-artifacts.${TRIAL_DOMAIN:?Required}
+  # Pages from agents run on a host of their own, without cookies.
+  pages: &pages-origin https://${TRIAL_PREFIX:?Required}-pages.${TRIAL_DOMAIN:?Required}
 # Limits per container, so one instance cannot starve the others on the shared worker. Idle, the
-# whole instance uses about 250 MiB; the limits leave room for load, AOF rewrites and migrations.
+# whole instance uses about 550 MiB; the limits leave room for load, AOF rewrites and migrations.
 x-small: &small
   mem_limit: 512m
   cpus: 0.5
@@ -36,6 +41,9 @@ x-no-secrets: &no-secrets
   WELDALL_INSTALL_OIDC_CLIENT_SECRET: not-for-this-service
   LLM_SIGNING_PRIVATE_JWK: not-for-this-service
   LLM_UPSTREAM_KEY: not-for-this-service
+  ARTIFACTS_DB_PASSWORD: not-for-this-service
+  ARTIFACTS_VIEW_TOKEN_SECRET: not-for-this-service
+  ARTIFACTS_SIGNING_PRIVATE_JWK: not-for-this-service
   DEMO_GROUP_PROVIDER_TOKEN: not-for-this-service
   POSTHOG_API_KEY: not-for-this-service
   TRIAL_CONNECTORS: not-for-this-service
@@ -235,8 +243,70 @@ services:
       POSTHOG_HOST: ${POSTHOG_HOST:-}
       TRIAL_ID: ${TRIAL_ID:-}
 
-  # Registers the relay in Weldall and, once, its directory with the group `company` (weldall:login,
-  # llm-proxy:key) and the desktop app's default client policy (provider weldall, model weldall-demo,
+  # Weldall Artifacts: pages, boards and presentations of the company, with a database of its own.
+  # Nothing is public: no links for everyone, so nobody can use a trial to put pages on the internet.
+  artifacts:
+    image: *artifacts-image
+    restart: unless-stopped
+    <<: *small
+    depends_on:
+      artifacts-db:
+        condition: service_healthy
+    environment:
+      <<: *no-secrets
+      ARTIFACTS_DATABASE_URL: postgresql://artifacts:${ARTIFACTS_DB_PASSWORD:?Required}@artifacts-db:5432/artifacts
+      ARTIFACTS_PUBLIC_ORIGIN: *artifacts-origin
+      ARTIFACTS_RENDER_ORIGIN: *pages-origin
+      ARTIFACTS_OIDC_ISSUER: ${WELDALL_INSTALL_OIDC_ISSUER:?Required}
+      ARTIFACTS_OIDC_CLIENT_ID: ${WELDALL_INSTALL_OIDC_CLIENT_ID:?Required}
+      ARTIFACTS_OIDC_CLIENT_SECRET: ${WELDALL_INSTALL_OIDC_CLIENT_SECRET:?Required}
+      ARTIFACTS_ALLOWED_EMAIL_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}
+      ARTIFACTS_DEFAULT_LOCALE: de
+      ARTIFACTS_LINK_SHARING: "off"
+      # Needs a machine client at Weldall; people share with colleagues by email.
+      ARTIFACTS_COMPANY_SHARING: "off"
+      # No camera, microphone or screen in pages that agents write.
+      ARTIFACTS_FEATURES: -app-media
+      # Only Traefik and this instance's services reach the port; Docker takes its networks from here.
+      ARTIFACTS_TRUSTED_PROXY_ADDRESSES: 172.16.0.0/12
+      ARTIFACTS_VIEW_TOKEN_SECRET: ${ARTIFACTS_VIEW_TOKEN_SECRET:?Required}
+      WELDALL_ISSUER: *weldall-origin
+      ARTIFACTS_SIGNING_KID: ${ARTIFACTS_SIGNING_KID:?Required}
+      ARTIFACTS_SIGNING_PRIVATE_JWK: ${ARTIFACTS_SIGNING_PRIVATE_JWK:?Required}
+      ARTIFACTS_SIGNING_PUBLIC_JWK: ${ARTIFACTS_SIGNING_PUBLIC_JWK:?Required}
+    expose: ["8790"]
+    # A page's own address opens without a login for five minutes. Only the frame inside artifacts may
+    # load it: opened as a tab it would be a public page on this domain. Browsers send the header. The gallery is a
+    # fixed page of the service that its guide opens in a tab.
+    # The router leads to a port nobody listens on (502). A middleware would not do: Coolify adds every
+    # middleware it finds here to its own routers, and artifacts would refuse everyone.
+    labels:
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.rule=Host(`${TRIAL_PREFIX}-pages.${TRIAL_DOMAIN}`) && Header(`Sec-Fetch-Dest`, `document`) && !Path(`/kit/v1/gallery.html`)
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.priority=1000
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.entrypoints=http,https
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.tls=${TRIAL_TRAEFIK_TLS:-false}
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.service=${TRIAL_PREFIX}-nobody
+      - traefik.http.services.${TRIAL_PREFIX}-nobody.loadbalancer.server.port=9
+
+  artifacts-db:
+    image: postgres:16.13-bookworm@sha256:472efd9a66f2b2f1a5aeb18b28de74332e6ef88c2b93a1a5d812fb6db67a5f60
+    restart: unless-stopped
+    <<: *small
+    environment:
+      <<: *no-secrets
+      POSTGRES_DB: artifacts
+      POSTGRES_USER: artifacts
+      POSTGRES_PASSWORD: ${ARTIFACTS_DB_PASSWORD:?Required}
+    volumes:
+      - artifacts-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U artifacts -d artifacts"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # Registers the relay and artifacts in Weldall and, once, its directory with the group `company` (weldall:login,
+  # llm-proxy:key, artifacts:read, artifacts:write) and the desktop app's default client policy (provider weldall, model weldall-demo,
   # key route on llm). On every run, each connector of TRIAL_CONNECTORS whose key is still free.
   bootstrap:
     image: *bootstrap-image
@@ -248,11 +318,14 @@ services:
         condition: service_healthy
       llm:
         condition: service_healthy
+      artifacts:
+        condition: service_healthy
     environment:
       <<: *no-secrets
       POSTGRES_URL: *database-url
       WELDALL_ISSUER: *weldall-origin
       LLM_ORIGIN: *llm-origin
+      ARTIFACTS_ORIGIN: *artifacts-origin
       DEMO_GROUP_PROVIDER_TOKEN: ${DEMO_GROUP_PROVIDER_TOKEN:?Required}
       WELDALL_CREDENTIAL_ENCRYPTION_KEY: ${WELDALL_CREDENTIAL_ENCRYPTION_KEY:?Required}
       TRIAL_CONNECTORS: ${TRIAL_CONNECTORS:-[]}
@@ -262,3 +335,4 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  artifacts-data:

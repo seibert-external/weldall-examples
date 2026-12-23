@@ -228,15 +228,16 @@ test("the model relay is a resource with its own scope, held by every demo reade
   );
 });
 
-test("trial secrets: only Weldall's and the relay's, fresh signing keys", () => {
+test("trial secrets: only those of Weldall, the relay and artifacts, fresh signing keys", () => {
   const secrets = generateTrialSecrets();
   assert.deepEqual(Object.keys(secrets).sort(), [
-    "BETTER_AUTH_SECRET", "DEMO_GROUP_PROVIDER_TOKEN", "LLM_SIGNING_KID", "LLM_SIGNING_PRIVATE_JWK", "LLM_SIGNING_PUBLIC_JWK",
+    "ARTIFACTS_DB_PASSWORD", "ARTIFACTS_SIGNING_KID", "ARTIFACTS_SIGNING_PRIVATE_JWK", "ARTIFACTS_SIGNING_PUBLIC_JWK",
+    "ARTIFACTS_VIEW_TOKEN_SECRET", "BETTER_AUTH_SECRET", "DEMO_GROUP_PROVIDER_TOKEN", "LLM_SIGNING_KID", "LLM_SIGNING_PRIVATE_JWK", "LLM_SIGNING_PUBLIC_JWK",
     "POSTGRES_PASSWORD", "REDIS_PASSWORD", "WELDALL_CONNECTOR_KEK", "WELDALL_CREDENTIAL_ENCRYPTION_KEY",
     "WELDALL_SETUP_TOKEN", "WELDALL_SIGNING_KID", "WELDALL_SIGNING_PRIVATE_JWK", "WELDALL_SIGNING_PUBLIC_JWK",
   ]);
   const keys = Object.entries(secrets).filter(([name]) => name.endsWith("_PRIVATE_JWK"));
-  assert.equal(new Set(keys.map(([, value]) => JSON.parse(value).d)).size, 2);
+  assert.equal(new Set(keys.map(([, value]) => JSON.parse(value).d)).size, 3);
   assert.notDeepEqual(generateTrialSecrets(), secrets);
 });
 
@@ -249,17 +250,19 @@ test("trial compose: server matches the pinned source and every variable is docu
   assert.match(trial, new RegExp(`seibertgroup/weldall:${pinned.replaceAll(".", "\\.")}@sha256:[0-9a-f]{64}$`, "m"));
   // Every image by digest: a moved tag cannot reach a running or new instance.
   const images = [...trial.matchAll(/(?:^\s+image: |&[a-z]+-image )([^*\s].*)$/gm)].map((x) => x[1]);
-  assert.equal(images.length, 5);
+  assert.equal(images.length, 7);
   for (const image of images) assert.match(image, /@(sha256:[0-9a-f]{64}|\$\{DEMO_[A-Z]+_DIGEST:\?[^}]+\})$/, image);
   assert.equal(/^\s+build:/m.test(trial), false);
   assert.equal(/dex|caddy/i.test(trial.replace(/^\s*#.*$/gm, "")), false);
-  // No demo company: Weldall, the relay and what they need.
-  const services = [...trial.split(/^services:$/m)[1].split(/^volumes:$/m)[0].matchAll(/^  ([a-z]+):$/gm)].map((x) => x[1]);
-  assert.deepEqual(services, ["postgres", "redis", "weldall", "llm", "reporter", "bootstrap"]);
+  // No demo company: Weldall, the relay, artifacts and what they need.
+  const services = [...trial.split(/^services:$/m)[1].split(/^volumes:$/m)[0].matchAll(/^  ([a-z-]+):$/gm)].map((x) => x[1]);
+  assert.deepEqual(services, ["postgres", "redis", "weldall", "llm", "reporter", "artifacts", "artifacts-db", "bootstrap"]);
+  // On the internet, with companies we do not know: nothing is public.
+  for (const line of ['ARTIFACTS_LINK_SHARING: "off"', 'ARTIFACTS_COMPANY_SHARING: "off"', "ARTIFACTS_FEATURES: -app-media", "&& Header(`Sec-Fetch-Dest`, `document`)"]) assert.ok(trial.includes(line), line);
   assert.match(trial, /command: \[node, bootstrap\/run\.mjs, trial\]/);
   // The relay's directory serves exactly the domains the login provider admits.
   assert.ok(trial.includes("LLM_DIRECTORY_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}"));
-  assert.deepEqual(TRIAL_GROUP, { id: "company", scopes: ["weldall:login", "llm-proxy:key"] });
+  assert.deepEqual(TRIAL_GROUP, { id: "company", scopes: ["weldall:login", "llm-proxy:key", "artifacts:read", "artifacts:write"] });
   const variables = new Set([...trial.matchAll(/\$\{([A-Z0-9_]+)/g)].map((x) => x[1]));
   for (const name of variables) {
     // Signing variables are documented once as <S>_SIGNING_*.
@@ -274,7 +277,7 @@ test("trial compose: server matches the pinned source and every variable is docu
 test("trial routers: every own router and rate limit follows the TLS and hops switches", async () => {
   const trial = await readFile(new URL("../trial/compose.yaml", import.meta.url), "utf8");
   const routers = [...trial.matchAll(/traefik\.http\.routers\.([^.]+)\.rule=/g)].map((x) => x[1]);
-  assert.equal(routers.length, 4);
+  assert.equal(routers.length, 5);
   for (const router of routers) {
     assert.ok(trial.includes(`traefik.http.routers.${router}.entrypoints=http,https\n`), router);
     assert.ok(trial.includes(`traefik.http.routers.${router}.tls=\${TRIAL_TRAEFIK_TLS:-false}\n`), router);
@@ -303,7 +306,7 @@ test("trial compose: each service masks every instance secret it does not use", 
   const masked = Object.keys(compose["x-no-secrets"]);
   // Every secret of the variable table, the signing keys once per service.
   const secrets = [...readme.matchAll(/^\| `([^`]+)` \| yes \|/gm)]
-    .flatMap(([, name]) => (name.startsWith("<S>_") ? ["WELDALL", "LLM"].map((s) => name.replace("<S>", s)) : [name]));
+    .flatMap(([, name]) => (name.startsWith("<S>_") ? ["WELDALL", "LLM", "ARTIFACTS"].map((s) => name.replace("<S>", s)) : [name]));
   assert.ok(secrets.length > 10);
   for (const name of secrets) assert.ok(masked.includes(name), `${name} is not in x-no-secrets`);
   for (const [service, { environment }] of Object.entries(compose.services))

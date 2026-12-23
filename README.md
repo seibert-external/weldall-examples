@@ -149,7 +149,7 @@ Before the demo is open to everyone, publish the privacy notice and retention po
 
 ## Trial instances
 
-[`trial/compose.yaml`](trial/compose.yaml) runs one 14-day trial per company from prebuilt images:
+[`trial/compose.yaml`](trial/compose.yaml) runs one time-limited trial per company from prebuilt images:
 Weldall with the company's own login and the model relay, without the demo company. Setup, domains
 and the full variable list: [trial/README.md](trial/README.md).
 

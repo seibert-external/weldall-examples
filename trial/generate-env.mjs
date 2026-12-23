@@ -3,8 +3,8 @@
 import { fileURLToPath } from "node:url";
 import { generateSecrets } from "../scripts/generate-env.mjs";
 
-// The trial runs Weldall and the model relay only: no Dex, no demo services.
-const TRIAL_SECRETS = /^(POSTGRES_PASSWORD|REDIS_PASSWORD|BETTER_AUTH_SECRET|DEMO_GROUP_PROVIDER_TOKEN|WELDALL_.+|LLM_SIGNING_.+)$/;
+// The trial runs Weldall, the model relay and artifacts: no Dex, no demo services.
+const TRIAL_SECRETS = /^(POSTGRES_PASSWORD|REDIS_PASSWORD|BETTER_AUTH_SECRET|DEMO_GROUP_PROVIDER_TOKEN|WELDALL_.+|LLM_SIGNING_.+|ARTIFACTS_.+)$/;
 
 export function generateTrialSecrets() {
   return Object.fromEntries(Object.entries(generateSecrets()).filter(([name]) => TRIAL_SECRETS.test(name)));

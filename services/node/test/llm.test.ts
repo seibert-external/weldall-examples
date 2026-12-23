@@ -454,7 +454,7 @@ test("chat: Redis down refuses with 503", async () => {
 });
 
 test("chat: upstream 500, unreachable or silent gives 502 without upstream URL or key", async () => {
-  const { chat, mintKey } = await setup();
+  const { chat, mintKey, redis } = await setup();
   const key = await mintKey();
   handler = (_req, res) => json(res, 500, { error: { message: `boom at ${upstreamUrl} with ${UPSTREAM_KEY}` } });
   const failed = await chat(key);
@@ -468,6 +468,7 @@ test("chat: upstream 500, unreachable or silent gives 502 without upstream URL o
   assert.equal(silent.status, 502);
   assert.ok(Date.now() - started < 2000);
   await read(silent);
+  assert.ok(Number(redis.values.get("llm:tokens")) > 0, "a request we gave up on counts against the budget");
   const down = await setup({ upstreamUrl: "http://127.0.0.1:1/v1" });
   const downKey = await down.mintKey();
   const refused = await down.chat(downKey);
