@@ -10,7 +10,7 @@ Weldall (for example Atlassian through MCP). The public demo shows the demo comp
   [Local check](#local-check)) and push them to `<DEMO_IMAGE_REPOSITORY>/weldall-examples-<name>:sha-<commit>`.
 - No Dex and no Caddy. Login is the trial company's OIDC provider, installed from
   `WELDALL_INSTALL_*` on the first start; it signs in only verified addresses of the domains in
-  `WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS`. Coolify routes one domain per service.
+  `WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS`. Coolify routes the domains of each service.
 - The relay is also Weldall's group directory: every address of those same domains is in the group
   `company`, which grants `weldall:login` and model access `llm-proxy:key`. So everyone of the
   company signs in and uses models without being added. Weldall has no per-person exclusion: to

@@ -276,11 +276,12 @@ services:
       ARTIFACTS_SIGNING_PUBLIC_JWK: ${ARTIFACTS_SIGNING_PUBLIC_JWK:?Required}
     expose: ["8790"]
     # A page's own address opens without a login for five minutes. Only the frame inside artifacts may
-    # load it: opened as a tab it would be a public page on this domain. Browsers send the header.
+    # load it: opened as a tab it would be a public page on this domain. Browsers send the header. The gallery is a
+    # fixed page of the service that its guide opens in a tab.
     # The router leads to a port nobody listens on (502). A middleware would not do: Coolify adds every
     # middleware it finds here to its own routers, and artifacts would refuse everyone.
     labels:
-      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.rule=Host(`${TRIAL_PREFIX}-pages.${TRIAL_DOMAIN}`) && Header(`Sec-Fetch-Dest`, `document`)
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.rule=Host(`${TRIAL_PREFIX}-pages.${TRIAL_DOMAIN}`) && Header(`Sec-Fetch-Dest`, `document`) && !Path(`/kit/v1/gallery.html`)
       - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.priority=1000
       - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.entrypoints=http,https
       - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.tls=${TRIAL_TRAEFIK_TLS:-false}
