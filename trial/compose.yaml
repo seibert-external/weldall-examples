@@ -12,7 +12,7 @@ x-images:
   node: &node-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-node:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}@${DEMO_NODE_DIGEST:?Set the sha256 digest of the node image}
   bootstrap: &bootstrap-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-examples-bootstrap:${DEMO_IMAGE_TAG:?Set the sha-<commit> tag of the demo images}@${DEMO_BOOTSTRAP_DIGEST:?Set the sha256 digest of the bootstrap image}
   # Built from seibert-external/weldall-artifacts v0.1.0 and pushed by the operator (README, Artifacts image).
-  artifacts: &artifacts-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-artifacts:0.1.0@sha256:13ef516f083f792870471a698338cc0fa9cbd701601da1cc2e29476047156c96
+  artifacts: &artifacts-image ${DEMO_IMAGE_REPOSITORY:?Set the registry path of the demo images}/weldall-artifacts:0.1.0@sha256:d4a906630e96ecc4de2e686021ba7878e5297ba74bca6233ba3ec31e2444edb9
 # Flat host names below one domain, because the edge certificate covers one level.
 x-origins:
   weldall: &weldall-origin https://${TRIAL_PREFIX:?Required}.${TRIAL_DOMAIN:?Required}
