@@ -275,6 +275,17 @@ services:
       ARTIFACTS_SIGNING_PRIVATE_JWK: ${ARTIFACTS_SIGNING_PRIVATE_JWK:?Required}
       ARTIFACTS_SIGNING_PUBLIC_JWK: ${ARTIFACTS_SIGNING_PUBLIC_JWK:?Required}
     expose: ["8790"]
+    # A page's own address opens without a login for five minutes. Only the frame inside artifacts may
+    # load it: opened as a tab it would be a public page on this domain. Browsers send the header.
+    labels:
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.rule=Host(`${TRIAL_PREFIX}-pages.${TRIAL_DOMAIN}`) && Header(`Sec-Fetch-Dest`, `document`)
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.priority=1000
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.entrypoints=http,https
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.tls=${TRIAL_TRAEFIK_TLS:-false}
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.service=${TRIAL_PREFIX}-artifacts
+      - traefik.http.routers.${TRIAL_PREFIX}-pages-tab.middlewares=${TRIAL_PREFIX}-nobody
+      - traefik.http.middlewares.${TRIAL_PREFIX}-nobody.ipallowlist.sourcerange=255.255.255.255/32
+      - traefik.http.services.${TRIAL_PREFIX}-artifacts.loadbalancer.server.port=8790
 
   artifacts-db:
     image: postgres:16.13-bookworm@sha256:472efd9a66f2b2f1a5aeb18b28de74332e6ef88c2b93a1a5d812fb6db67a5f60

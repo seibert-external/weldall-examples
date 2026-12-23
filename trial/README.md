@@ -74,10 +74,11 @@ Instances of different companies share one Coolify worker and its Traefik.
 - **Resources.** Every container has `mem_limit`, `cpus` and `pids_limit`. Idle, an instance uses
   about 550 MiB. Redis keeps at most 128 MB (`noeviction`: keys and replay proofs are never
   dropped); the relay caps keys per person and hour, so a full Redis means abuse, and the relay
-  then refuses with 503. Docker cannot cap a volume's size: the PostgreSQL and Redis volumes
+  then refuses with 503. Docker cannot cap a volume's size: the PostgreSQL, Redis and artifacts volumes
   share the worker's disk, so the worker needs a disk alarm, and a full instance is deleted.
 - **Edge.** `artifacts` sends its own security headers and limits requests itself, and its page host must
-  allow framing by the main host, so it uses Coolify's routers as they are. Traefik labels on `weldall` and `llm` add routers above the ones Coolify generates
+  allow framing by the main host, so it uses Coolify's routers. One label router refuses to open an address of the page host as a tab: it works
+  without a login for five minutes and would otherwise be a public page on this domain. Traefik labels on `weldall` and `llm` add routers above the ones Coolify generates
   (priority 1000 and more), so every answer goes through them:
   - Security headers: HSTS (one year), `nosniff` and `X-Frame-Options: DENY`, so neighbouring
     instances cannot frame Weldall's pages; the relay also sends `Referrer-Policy: no-referrer`.

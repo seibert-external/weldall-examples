@@ -258,7 +258,7 @@ test("trial compose: server matches the pinned source and every variable is docu
   const services = [...trial.split(/^services:$/m)[1].split(/^volumes:$/m)[0].matchAll(/^  ([a-z-]+):$/gm)].map((x) => x[1]);
   assert.deepEqual(services, ["postgres", "redis", "weldall", "llm", "reporter", "artifacts", "artifacts-db", "bootstrap"]);
   // On the internet, with companies we do not know: nothing is public.
-  for (const line of ['ARTIFACTS_LINK_SHARING: "off"', 'ARTIFACTS_COMPANY_SHARING: "off"', "ARTIFACTS_FEATURES: -app-media"]) assert.ok(trial.includes(line), line);
+  for (const line of ['ARTIFACTS_LINK_SHARING: "off"', 'ARTIFACTS_COMPANY_SHARING: "off"', "ARTIFACTS_FEATURES: -app-media", "&& Header(`Sec-Fetch-Dest`, `document`)"]) assert.ok(trial.includes(line), line);
   assert.match(trial, /command: \[node, bootstrap\/run\.mjs, trial\]/);
   // The relay's directory serves exactly the domains the login provider admits.
   assert.ok(trial.includes("LLM_DIRECTORY_DOMAINS: ${WELDALL_INSTALL_OIDC_ALLOWED_EMAIL_DOMAINS:?Required}"));
